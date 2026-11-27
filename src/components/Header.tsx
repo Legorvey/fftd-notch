@@ -15,10 +15,10 @@ interface HeaderProps {
 }
 
 const TAB_TITLES: Record<ActiveTab, string> = {
-  lab: 'Restoration Lab',
-  camera: 'Kamera Web',
-  experiment: 'Eksperimen Sinusoid',
-  guide: 'Petunjuk & Teori',
+  lab: 'Photo Lab',
+  camera: 'Camera',
+  experiment: 'Pattern Test',
+  guide: 'Help',
 };
 
 export function Header({
@@ -50,8 +50,8 @@ export function Header({
           <span>Menu</span>
         </button>
 
-        <div className="breadcrumb" aria-label="Lokasi halaman saat ini">
-          <h1 className="top-bar-title">FFTD Notch</h1>
+        <div className="breadcrumb" aria-label="Current page">
+          <h1 className="top-bar-title">Photo Cleaner</h1>
           <span className="breadcrumb-sep" aria-hidden="true">
             /
           </span>
@@ -65,9 +65,9 @@ export function Header({
             type="button"
             className="btn btn-compact header-help-btn"
             onClick={onOpenGuide}
-            aria-label="Buka Petunjuk dan Teori"
+            aria-label="Open Help"
           >
-            <span>Panduan</span>
+            <span>Help</span>
           </button>
         ) : null}
 
@@ -79,12 +79,12 @@ export function Header({
           aria-pressed={reducedMotion}
           title={
             systemReduced
-              ? 'Animasi dikurangi mengikuti pengaturan sistem operasi Anda'
-              : 'Kurangi animasi dan efek parallax'
+              ? 'Reduced motion follows your system setting'
+              : 'Reduce interface motion'
           }
-          aria-label="Animasi dikurangi"
+          aria-label="Reduce motion"
         >
-          <span>{reducedMotion ? 'Gerak minimal' : 'Animasi'}</span>
+          <span>{reducedMotion ? 'Low motion' : 'Motion'}</span>
         </button>
 
         <button
@@ -92,7 +92,7 @@ export function Header({
           className="theme-toggle"
           onClick={onToggleTheme}
           aria-pressed={theme === 'light'}
-          aria-label={theme === 'dark' ? 'Aktifkan mode terang' : 'Aktifkan mode gelap'}
+          aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
         >
           <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
             {theme === 'dark' ? (
@@ -114,7 +114,7 @@ export function Header({
               />
             )}
           </svg>
-          <span>{theme === 'dark' ? 'Terang' : 'Gelap'}</span>
+          <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
         </button>
       </div>
     </header>

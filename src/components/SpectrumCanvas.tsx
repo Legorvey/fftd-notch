@@ -365,11 +365,11 @@ export const SpectrumCanvas = memo(function SpectrumCanvas({
     <div className="figure-card">
       <div className="panel-header" style={{ marginBottom: '0.25rem' }}>
         <div>
-          <h3 className="panel-title">Spektrum FFT 2D (log magnitude)</h3>
+          <h3 className="panel-title">Pattern Map</h3>
           <p className="panel-subtitle">
             {interactive
-              ? 'Klik atau gunakan tombol panah + Enter pada spektrum untuk menambah atau menghapus pasangan notch.'
-              : 'Puncak terang di luar pusat DC menunjukkan komponen frekuensi periodik.'}
+              ? 'Bright dots away from the center are repeating lines. Click a dot to remove those lines.'
+              : 'Bright dots away from the center show repeating line patterns.'}
           </p>
         </div>
 
@@ -380,21 +380,21 @@ export const SpectrumCanvas = memo(function SpectrumCanvas({
               className="btn btn-compact btn-toggle"
               aria-pressed={snapToPeak}
               onClick={() => setSnapToPeak((s) => !s)}
-              title="Kunci kursor ke piksel puncak lokal terdekat dalam radius 6 piksel"
+              title="Snap cursor to the brightest nearby dot"
             >
-              Snap puncak
+              Snap to dot
             </button>
           ) : null}
 
           {filteredSpectrum ? (
-            <div className="btn-segmented" role="group" aria-label="Mode tampilan spektrum">
+            <div className="btn-segmented" role="group" aria-label="Pattern map view">
               <button
                 type="button"
                 className="btn btn-compact btn-toggle"
                 aria-pressed={viewMode === 'original'}
                 onClick={() => setViewMode('original')}
               >
-                Sebelum filter
+                Before
               </button>
               <button
                 type="button"
@@ -402,7 +402,7 @@ export const SpectrumCanvas = memo(function SpectrumCanvas({
                 aria-pressed={viewMode === 'filtered'}
                 onClick={() => setViewMode('filtered')}
               >
-                Sesudah filter
+                After
               </button>
             </div>
           ) : null}
@@ -418,8 +418,8 @@ export const SpectrumCanvas = memo(function SpectrumCanvas({
             tabIndex={interactive ? 0 : undefined}
             className={`display-canvas${interactive ? ' spectrum-canvas' : ''}`}
             role="img"
-            aria-label={`Spektrum FFT 2D ukuran ${width} x ${height} piksel dengan ${centers.length} titik notch aktif${
-              interactive ? '. Gunakan panah untuk menggeser kursor dan Enter untuk memilih.' : ''
+            aria-label={`Pattern map ${width} x ${height} pixels with ${centers.length} selected dot pairs${
+              interactive ? '. Use arrow keys to move and Enter to pick or remove a dot.' : ''
             }`}
             onPointerMove={(e) => {
               if (!interactive) return;
@@ -453,52 +453,52 @@ export const SpectrumCanvas = memo(function SpectrumCanvas({
           {cursorActive ? (
             <>
               <span>
-                Kursor: <span ref={hudCoordRef} className="hud-strong" />
+                Dot: <span ref={hudCoordRef} className="hud-strong" />
               </span>
               <span>
-                Offset: <span ref={hudOffsetRef} className="hud-strong" />
+                Shift: <span ref={hudOffsetRef} className="hud-strong" />
               </span>
               <span>
-                Simetris: <span ref={hudSymRef} className="hud-strong" />
+                Mirror dot: <span ref={hudSymRef} className="hud-strong" />
               </span>
               <span>
-                log(1+|F|): <span ref={hudMagRef} className="hud-strong" />
+                Strength: <span ref={hudMagRef} className="hud-strong" />
               </span>
             </>
           ) : (
             <>
               <span>
-                Dimensi: <span className="hud-strong">{width} x {height}</span>
+                Size: <span className="hud-strong">{width} x {height}</span>
               </span>
               <span>
-                Pusat DC: <span className="hud-strong">(y={dcY}, x={dcX})</span>
+                Center: <span className="hud-strong">(y={dcY}, x={dcX})</span>
               </span>
               <span>
-                Titik notch aktif: <span className="hud-strong">{centers.length} pasang</span>
+                Selected: <span className="hud-strong">{centers.length} pairs</span>
               </span>
             </>
           )}
         </div>
       </div>
 
-      <div className="legend-row" aria-label="Legenda penanda spektrum">
+      <div className="legend-row" aria-label="Pattern map guide">
         <span className="legend-item">
           <span className="legend-swatch-frame" aria-hidden="true">
             <span className="legend-swatch" style={{ border: '2px solid #67E8F9' }} />
           </span>
-          Tanda (+) pusat DC
+          Plus (+): Center (avoid)
         </span>
         <span className="legend-item">
           <span className="legend-swatch-frame" aria-hidden="true">
             <span className="legend-swatch" style={{ borderRadius: '50%', border: '2px solid #F5B759' }} />
           </span>
-          Lingkaran utuh: titik notch
+          Solid ring: Selected dot
         </span>
         <span className="legend-item">
           <span className="legend-swatch-frame" aria-hidden="true">
             <span className="legend-swatch" style={{ borderRadius: '50%', border: '2px dashed #FDE68A' }} />
           </span>
-          Lingkaran putus: pasangan simetris
+          Dashed ring: Mirror dot
         </span>
         {candidates.length > 0 ? (
           <span className="legend-item">
@@ -508,7 +508,7 @@ export const SpectrumCanvas = memo(function SpectrumCanvas({
                 style={{ width: '8px', height: '8px', border: '1.5px solid #EDF1F5', transform: 'rotate(45deg)' }}
               />
             </span>
-            Belah ketupat: kandidat otomatis
+            Diamond: Suggested dot
           </span>
         ) : null}
       </div>

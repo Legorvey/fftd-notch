@@ -14,7 +14,7 @@ export class ErrorBoundary extends Component<Props, State> {
   state: State = { hasError: false, message: '' };
 
   static getDerivedStateFromError(error: Error): State {
-    const fallback = 'Terjadi kesalahan saat menampilkan komponen. Coba muat ulang tampilan.';
+    const fallback = 'A display error occurred. Select Reload view to recover.';
     return {
       hasError: true,
       message: import.meta.env.DEV && error.message ? error.message : fallback,
@@ -33,12 +33,12 @@ export class ErrorBoundary extends Component<Props, State> {
     if (this.state.hasError) {
       const content = (
         <div className="status-banner status-banner-error" role="alert">
-          <span className="status-prefix">GALAT</span>
+          <span className="status-prefix">ERROR</span>
           <div>
-            <strong>Aplikasi mengalami kesalahan tampilan.</strong>
+            <strong>The app had a display error.</strong>
             <p style={{ margin: '0.35rem 0 0.75rem' }}>{this.state.message}</p>
             <button type="button" className="btn btn-primary" onClick={this.handleReset}>
-              Muat ulang tampilan
+              Reload view
             </button>
           </div>
         </div>

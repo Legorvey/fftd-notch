@@ -18,45 +18,45 @@ interface GuideStep {
 const GUIDE_STEPS: ReadonlyArray<GuideStep> = [
   {
     id: 1,
-    title: 'Pola periodik di domain spasial',
-    summary: 'Garis atau kisi berulang muncul merata di atas citra asli.',
+    title: 'Repeating lines appear on the photo',
+    summary: 'Lines, grids, or screen stripes repeat across the picture.',
     detail:
-      'Gangguan seperti interferensi listrik, pola moire, atau garis pemindaian bersifat periodik dalam ruang (x, y).',
+      'Photos of screens, old scans, or electrical noise often show repeating lines across the image.',
   },
   {
     id: 2,
-    title: 'FFT 2D mengungkap pasangan puncak',
-    summary: 'Transformasi Fourier mengubah pola berulang menjadi titik terang terlokalisasi.',
+    title: 'The pattern map turns lines into dots',
+    summary: 'Each repeating line pattern appears as two bright dots.',
     detail:
-      'Pada skala log(1 + |F|), setiap komponen sinusoid (u, v) tampak sebagai sepasang puncak simetris terhadap pusat DC (floor(H/2), floor(W/2)).',
+      'The app maps repeating patterns into bright dots placed symmetrically around the center of the map.',
   },
   {
     id: 3,
-    title: 'Pemilihan notch menekan puncak target',
-    summary: 'Mask Gaussian notch-reject melemahkan energi hanya di sekitar puncak gangguan.',
+    title: 'Picking dots blocks only the lines',
+    summary: 'The filter softens only the selected pattern dots.',
     detail:
-      'Ketika Anda memilih satu titik (cy, cx), pasangan konjugatnya otomatis ikut ditekan agar hasil rekonstruksi tetap bernilai real.',
+      'When you click one dot, its matching mirror dot is selected automatically so the cleaned photo stays balanced.',
   },
   {
     id: 4,
-    title: 'IFFT merekonstruksi citra',
-    summary: 'Spektrum terfilter dikembalikan ke domain spasial.',
+    title: 'The app rebuilds a clean photo',
+    summary: 'Repeating lines disappear while edges stay sharp.',
     detail:
-      'Karena hanya bin frekuensi gangguan yang ditekan, tepi dan tekstur citra di luar puncak tetap jauh lebih tajam dibanding Gaussian blur.',
+      'Because only the line pattern is removed, faces and textures stay much sharper than with a simple blur filter.',
   },
   {
     id: 5,
-    title: 'Sigma mengatur kompromi',
-    summary: 'Lebar notch (sigma) menyeimbangkan penghapusan gangguan vs detail asli.',
+    title: 'Cleanup width balances sharpness',
+    summary: 'Adjust Cleanup width if faint lines remain.',
     detail:
-      'Sigma terlalu kecil meninggalkan sisa garis; sigma terlalu besar ikut meredam struktur citra dan dapat menimbulkan efek ringing.',
+      'A small width leaves faint lines behind. A very large width softens real photo detail.',
   },
   {
     id: 6,
-    title: 'Referensi untuk metrik PSNR & SSIM',
-    summary: 'Evaluasi kuantitatif memerlukan citra bersih berukuran identik.',
+    title: 'Compare before and after',
+    summary: 'Use the split slider to check your result.',
     detail:
-      'Tanpa referensi bersih (seperti sampel Boy Noisy), aplikasi tetap menyediakan evaluasi visual before/after dan ekspor citra.',
+      'Add a clean original photo of the same size if you also want to measure quality scores.',
   },
 ];
 
@@ -84,34 +84,66 @@ export function GuideTab({
     >
       <div ref={heroRef} className="workspace-hero">
         <div>
-          <h2 className="page-heading">Petunjuk penggunaan dan dasar teori FFT 2D Notch</h2>
+          <h2 className="page-heading">How to clean your photos</h2>
           <p className="page-lead">
-            Alur visual bertahap, konvensi koordinat spektrum, persamaan Gaussian notch-reject mask, serta batasan metode untuk proyek Pemrosesan Sinyal Digital Kelompok H, Universitas Padjadjaran.
+            Pick the right mode for your photo problem. Everything runs privately on your device.
           </p>
         </div>
         {onTrySample ? (
           <button type="button" className="btn btn-primary" onClick={onTrySample}>
-            Coba pada sampel
+            Try a sample photo
           </button>
         ) : (
-          <div className="telemetry-pill">Dokumentasi Teknis</div>
+          <div className="telemetry-pill">Help</div>
         )}
+      </div>
+
+      <div className="guide-grid">
+        <article className="panel">
+          <h3 className="panel-title">Which mode to use</h3>
+          <ul className="guide-list">
+            <li>
+              <strong>Low Light (Camera)</strong>: cleans dark grain and purple or green color blotches, fixes indoor color tint, and brightens dark shadows.
+            </li>
+            <li>
+              <strong>Remove Lines (Camera or Photo Lab)</strong>: removes repeating stripes, scan lines, and screen grid patterns.
+            </li>
+            <li>
+              <strong>Remove Dots (Camera)</strong>: removes tiny bright or dark speckles and hot pixels.
+            </li>
+          </ul>
+        </article>
+
+        <article className="panel">
+          <h3 className="panel-title">What this tool cannot fix</h3>
+          <ul className="guide-list">
+            <li>
+              <strong>Out-of-focus or shaky blur</strong>: lens blur and motion blur cannot be made sharp with these filters.
+            </li>
+            <li>
+              <strong>No AI face rebuild</strong>: this app uses clean math filters only. It does not invent missing details or faces.
+            </li>
+            <li>
+              <strong>File limits</strong>: Photo Lab accepts PNG, JPG, WebP, and PGM files up to 2048 px (max 20 MB).
+            </li>
+          </ul>
+        </article>
       </div>
 
       <div className="panel section-stack stack-md">
         <div className="panel-header" style={{ marginBottom: 0 }}>
           <div>
-            <h3 className="panel-title">Alur kerja pemulihan dalam 6 tahap</h3>
+            <h3 className="panel-title">How line removal works in 6 steps</h3>
             <p className="panel-subtitle">
-              Pilih tahap untuk memahami bagaimana gangguan periodik dipisahkan dari detail citra.
+              Select a step to see how repeating lines are separated from real photo details.
             </p>
           </div>
           <span className="mono-value">
-            Tahap {current.id} / {GUIDE_STEPS.length}
+            Step {current.id} / {GUIDE_STEPS.length}
           </span>
         </div>
 
-        <div className="guide-stepper" role="tablist" aria-label="Tahapan pemrosesan FFT 2D Notch">
+        <div className="guide-stepper" role="tablist" aria-label="Line removal steps">
           {GUIDE_STEPS.map((step, idx) => (
             <button
               key={step.id}
@@ -149,7 +181,7 @@ export function GuideTab({
               disabled={activeStep === 0}
               onClick={() => setActiveStep((s) => Math.max(0, s - 1))}
             >
-              Sebelumnya
+              Previous
             </button>
             <button
               type="button"
@@ -157,75 +189,50 @@ export function GuideTab({
               disabled={activeStep === GUIDE_STEPS.length - 1}
               onClick={() => setActiveStep((s) => Math.min(GUIDE_STEPS.length - 1, s + 1))}
             >
-              Berikutnya
+              Next
             </button>
           </div>
         </motion.div>
       </div>
 
-      <div className="guide-grid">
-        <article className="panel">
-          <h3 className="panel-title">Cocok untuk</h3>
-          <ul className="guide-list">
-            <li>
-              <strong>Garis atau pola periodik</strong> (interferensi sinusoid, pola garis pemindaian, moire berulang).
-            </li>
-            <li>
-              <strong>Citra grayscale / warna</strong> dalam format PNG, JPG, WebP, atau Netpbm PGM hingga batas proses 2048 px (default 1024 px, batas unggah 20 MiB).
-            </li>
-            <li>
-              <strong>Eksperimen praktikum</strong> untuk membandingkan notch filter domain frekuensi terhadap Gaussian blur spasial.
-            </li>
-          </ul>
-        </article>
+      <details className="advanced-disclosure panel">
+        <summary className="advanced-summary">
+          Technical DSP details (2D FFT coordinates and filter equation)
+        </summary>
+        <div className="advanced-body guide-grid">
+          <article>
+            <h3 className="panel-title">Spectrum coordinates and symmetry</h3>
+            <ul className="guide-list">
+              <li>
+                <strong>Horizontal axis (x)</strong> is spectrum column. <strong>Vertical axis (y)</strong> is spectrum row after <code>fftshift</code>.
+              </li>
+              <li>
+                <strong>DC center (zero frequency)</strong> sits at <code>(floor(H / 2), floor(W / 2))</code>, marked by the cyan <code>+</code> crosshair. Do not place a notch on DC.
+              </li>
+              <li>
+                <strong>Conjugate symmetry</strong>: every peak at <code>(cy, cx)</code> pairs with <code>((2*dc_y - cy) mod H, (2*dc_x - cx) mod W)</code>.
+              </li>
+              <li>
+                <strong>Sinusoid frequency (u, v)</strong>: appears at bin <code>(dc_y + v, dc_x + u)</code> and <code>(dc_y - v, dc_x - u)</code>.
+              </li>
+            </ul>
+          </article>
 
-        <article className="panel">
-          <h3 className="panel-title">Bukan sasaran metode</h3>
-          <ul className="guide-list">
-            <li>
-              <strong>Blur optik / motion blur</strong>: kekaburan lensa bukan puncak periodik terisolasi di spektrum.
-            </li>
-            <li>
-              <strong>Noise acak (Gaussian / salt-and-pepper)</strong>: energinya menyebar luas di seluruh frekuensi, bukan pada pasangan puncak sempit.
-            </li>
-            <li>
-              <strong>Bukan pemrosesan AI generatif</strong>: seluruh deteksi kandidat dan otomatis menggunakan algoritma deterministik berbasis jendela Hann dan MAD Z-score.
-            </li>
-          </ul>
-        </article>
-
-        <article className="panel">
-          <h3 className="panel-title">Konvensi koordinat dan simetri konjugat</h3>
-          <ul className="guide-list">
-            <li>
-              <strong>Sumbu horizontal (x)</strong> adalah kolom spektrum; <strong>sumbu vertikal (y)</strong> adalah baris spektrum setelah <code>fftshift</code>.
-            </li>
-            <li>
-              <strong>Pusat DC (frekuensi nol)</strong> berada pada koordinat <code>(floor(H / 2), floor(W / 2))</code> yang ditandai simbol <code>+</code> berwarna sian. Hindari menaruh notch tepat di pusat DC.
-            </li>
-            <li>
-              <strong>Simetri konjugat</strong>: setiap puncak pada <code>(cy, cx)</code> otomatis dipasangkan dengan <code>((2*dc_y - cy) mod H, (2*dc_x - cx) mod W)</code>.
-            </li>
-            <li>
-              <strong>Hubungan frekuensi sinusoid (u, v)</strong>: muncul pada bin <code>(dc_y + v, dc_x + u)</code> dan pasangannya <code>(dc_y - v, dc_x - u)</code>.
-            </li>
-          </ul>
-        </article>
-
-        <article className="panel">
-          <h3 className="panel-title">Formulasi Gaussian Notch-Reject Mask</h3>
-          <p className="panel-subtitle">
-            Untuk setiap titik notch <code>(p_y, p_x)</code> beserta pasangan simetrisnya dan lebar <code>sigma &gt; 0</code>:
-          </p>
-          <pre className="formula-block">
+          <article>
+            <h3 className="panel-title">Gaussian Notch-Reject Equation</h3>
+            <p className="panel-subtitle">
+              For each notch center <code>(p_y, p_x)</code>, its conjugate pair, and width <code>sigma &gt; 0</code>:
+            </p>
+            <pre className="formula-block">
 {`H(y, x) = Π [ 1 - exp(-(dy^2 + dx^2) / (2 * sigma^2)) ]
 I_restored = Re(IFFT2(ifftshift(F_shift * H)))`}
-          </pre>
-          <p className="panel-subtitle">
-            dengan <code>dy</code> dan <code>dx</code> adalah jarak periodik pada domain frekuensi. Seluruh komputasi berjalan lokal dalam presisi <code>Float64</code> di Web Worker.
-          </p>
-        </article>
-      </div>
+            </pre>
+            <p className="panel-subtitle">
+              <code>dy</code> and <code>dx</code> are periodic distances in the frequency grid. All Photo Lab calculations run locally in <code>Float64</code> inside a Web Worker.
+            </p>
+          </article>
+        </div>
+      </details>
     </section>
   );
 }

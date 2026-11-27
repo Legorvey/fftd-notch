@@ -1,8 +1,9 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { MotionConfig } from 'motion/react';
+import type { LabHandoffData } from './components/CameraTab';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Header } from './components/Header';
-import { RestorationLabTab } from './components/RestorationLabTab';
+import { RestorationLabTab, type LabHandoffRequest } from './components/RestorationLabTab';
 import { Sidebar, type ActiveTab, type QuickSampleKind, type ThemeMode } from './components/Sidebar';
 import { useMotionPreferences } from './motion/useMotionPreferences';
 import { useScopedSmoothScroll } from './motion/useScopedSmoothScroll';
@@ -47,6 +48,7 @@ export function App() {
     id: number;
     kind: QuickSampleKind;
   } | null>(null);
+  const [labHandoffRequest, setLabHandoffRequest] = useState<LabHandoffRequest | null>(null);
 
   const mobileTriggerRef = useRef<HTMLButtonElement | null>(null);
   const workspaceRef = useRef<HTMLElement | null>(null);
@@ -77,6 +79,10 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'dark' ? '#090b0e' : '#f4f1ea');
+    }
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, theme);
     } catch {
@@ -112,6 +118,17 @@ export function App() {
     [handleSelectTab],
   );
 
+  const handleCameraHandoffToLab = useCallback(
+    (payload: LabHandoffData) => {
+      handleSelectTab('lab');
+      setLabHandoffRequest((prev) => ({
+        id: (prev?.id ?? 0) + 1,
+        ...payload,
+      }));
+    },
+    [handleSelectTab],
+  );
+
   const toggleTheme = useCallback(() => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
@@ -120,7 +137,7 @@ export function App() {
     <MotionConfig reducedMotion={reducedMotion ? 'always' : 'user'}>
       <div className="app-shell">
         <a href="#main-content" className="skip-link">
-          Langsung ke konten utama
+          Skip to main content
         </a>
 
         <Sidebar
@@ -157,6 +174,7 @@ export function App() {
                   <RestorationLabTab
                     isActive={activeTab === 'lab'}
                     quickSampleRequest={quickSampleRequest}
+                    labHandoffRequest={labHandoffRequest}
                     onOpenGuide={() => handleSelectTab('guide')}
                     onHasImageChange={setLabHasImage}
                     scrollContainerRef={workspaceRef}
@@ -171,11 +189,14 @@ export function App() {
                     <Suspense
                       fallback={
                         <div className="panel loading-panel" role="status" aria-live="polite">
-                          <span className="busy-pill">Memuat modul Kamera Web...</span>
+                          <span className="busy-pill">Opening Camera...</span>
                         </div>
                       }
                     >
-                      <CameraTab isActive={activeTab === 'camera'} />
+                      <CameraTab
+                        isActive={activeTab === 'camera'}
+                        onSendToLab={handleCameraHandoffToLab}
+                      />
                     </Suspense>
                   </ErrorBoundary>
                 </div>
@@ -187,7 +208,7 @@ export function App() {
                     <Suspense
                       fallback={
                         <div className="panel loading-panel" role="status" aria-live="polite">
-                          <span className="busy-pill">Memuat modul Eksperimen Sinusoid...</span>
+                          <span className="busy-pill">Opening Pattern Test...</span>
                         </div>
                       }
                     >
@@ -203,7 +224,7 @@ export function App() {
                     <Suspense
                       fallback={
                         <div className="panel loading-panel" role="status" aria-live="polite">
-                          <span className="busy-pill">Memuat Petunjuk & Teori...</span>
+                          <span className="busy-pill">Opening Help...</span>
                         </div>
                       }
                     >
@@ -219,8 +240,8 @@ export function App() {
 
               <footer className="site-footer">
                 <div className="footer-inner">
-                  <span>Mini Image Restoration Lab · Proyek PSD Kelompok H, Universitas Padjadjaran</span>
-                  <span>Pemrosesan 100% lokal di browser (Web Worker, Float64 FFT)</span>
+                  <span>Photo Cleaner · Works offline on your device</span>
+                  <span>Your photos stay on this device. Nothing is uploaded.</span>
                 </div>
               </footer>
             </div>

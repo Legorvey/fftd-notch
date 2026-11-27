@@ -27,31 +27,31 @@ export const MetricsTable = memo(function MetricsTable({ metrics }: MetricsTable
     baselineLabel: string,
   ): string => {
     if (Number.isNaN(target) || Number.isNaN(baseline)) {
-      return `Perbandingan terhadap ${baselineLabel} tidak tersedia`;
+      return `Comparison against ${baselineLabel} is not available`;
     }
     if (!Number.isFinite(target) && Number.isFinite(baseline)) {
-      return `Lebih tinggi (tak hingga) dari ${baselineLabel}`;
+      return `Higher (infinity) than ${baselineLabel}`;
     }
     if (Number.isFinite(target) && !Number.isFinite(baseline)) {
-      return `Lebih rendah dari ${baselineLabel}`;
+      return `Lower than ${baselineLabel}`;
     }
     if (!Number.isFinite(target) && !Number.isFinite(baseline)) {
-      return `Setara dengan ${baselineLabel}`;
+      return `Equal to ${baselineLabel}`;
     }
     const diff = target - baseline;
     const threshold = Math.pow(10, -decimals) / 2;
     if (Math.abs(diff) < threshold) {
-      return `Setara dengan ${baselineLabel}`;
+      return `Equal to ${baselineLabel}`;
     }
     const formatted = Math.abs(diff).toFixed(decimals);
     return diff > 0
-      ? `Lebih tinggi ${formatted}${unit} dari ${baselineLabel}`
-      : `Lebih rendah ${formatted}${unit} dari ${baselineLabel}`;
+      ? `${formatted}${unit} higher than ${baselineLabel}`
+      : `${formatted}${unit} lower than ${baselineLabel}`;
   };
 
-  const psnrBaseNote = describeComparison(notch.psnrDb, base.psnrDb, ' dB', 2, 'tanpa perbaikan');
-  const ssimBaseNote = describeComparison(notch.ssim, base.ssim, '', 4, 'tanpa perbaikan');
-  const psnrBlurNote = describeComparison(notch.psnrDb, blur.psnrDb, ' dB', 2, 'Gaussian blur');
+  const psnrBaseNote = describeComparison(notch.psnrDb, base.psnrDb, ' dB', 2, 'original photo');
+  const ssimBaseNote = describeComparison(notch.ssim, base.ssim, '', 4, 'original photo');
+  const psnrBlurNote = describeComparison(notch.psnrDb, blur.psnrDb, ' dB', 2, 'simple blur');
 
   const rows: ReadonlyArray<{
     label: string;
@@ -59,31 +59,31 @@ export const MetricsTable = memo(function MetricsTable({ metrics }: MetricsTable
     highlight?: boolean;
     isBaseline?: boolean;
   }> = [
-    { label: 'Tanpa perbaikan', data: base, isBaseline: true },
-    { label: 'Gaussian blur', data: blur },
-    { label: 'Notch filter', data: notch, highlight: true },
+    { label: 'Original photo', data: base, isBaseline: true },
+    { label: 'Simple blur', data: blur },
+    { label: 'Line remover', data: notch, highlight: true },
   ];
 
   return (
     <div className="section-stack stack-md">
-      <div className="kpi-grid" aria-label="Ringkasan metrik restorasi">
+      <div className="kpi-grid" aria-label="Photo quality score summary">
         <div className="kpi-card kpi-card-primary">
-          <span className="kpi-label">PSNR Notch Filter</span>
+          <span className="kpi-label">Clarity Score (PSNR)</span>
           <span className="kpi-value">{formatPsnr(notch.psnrDb)}</span>
           <span className={`kpi-delta ${psnrVsBase.className}`}>{psnrBaseNote}</span>
         </div>
 
         <div className="kpi-card">
-          <span className="kpi-label">SSIM Struktural</span>
+          <span className="kpi-label">Detail Match (SSIM)</span>
           <span className="kpi-value">{formatSsim(notch.ssim)}</span>
           <span className={`kpi-delta ${ssimVsBase.className}`}>{ssimBaseNote}</span>
         </div>
 
         <div className="kpi-card">
-          <span className="kpi-label">Selisih terhadap Gaussian blur</span>
+          <span className="kpi-label">Gain vs Simple Blur</span>
           <span className={`kpi-value ${psnrVsBlur.className}`}>{psnrVsBlur.text}</span>
           <span className="kpi-delta">
-            {psnrBlurNote} (Gaussian blur: {formatPsnr(blur.psnrDb)})
+            {psnrBlurNote} (Simple blur: {formatPsnr(blur.psnrDb)})
           </span>
         </div>
       </div>
@@ -92,20 +92,20 @@ export const MetricsTable = memo(function MetricsTable({ metrics }: MetricsTable
         <table className="data-table">
           <thead>
             <tr>
-              <th scope="col">Metode</th>
-              <th scope="col">PSNR (dB)</th>
-              <th scope="col">Selisih PSNR</th>
-              <th scope="col">SSIM</th>
-              <th scope="col">Selisih SSIM</th>
+              <th scope="col">Method</th>
+              <th scope="col">Clarity (PSNR)</th>
+              <th scope="col">Change</th>
+              <th scope="col">Detail (SSIM)</th>
+              <th scope="col">Change</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((row) => {
               const dPsnr = row.isBaseline
-                ? { text: 'Acuan', className: '' }
+                ? { text: 'Baseline', className: '' }
                 : formatDelta(row.data.psnrDb, base.psnrDb, ' dB', 2);
               const dSsim = row.isBaseline
-                ? { text: 'Acuan', className: '' }
+                ? { text: 'Baseline', className: '' }
                 : formatDelta(row.data.ssim, base.ssim, '', 4);
 
               return (

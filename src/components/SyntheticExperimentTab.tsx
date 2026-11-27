@@ -43,9 +43,9 @@ interface FrequencyPreset {
 }
 
 const PRESETS: readonly FrequencyPreset[] = [
-  { id: 'default', label: 'Default (u1=24, v2=32)', u1: 24, v1: 0, u2: 0, v2: 32, amp1: 0.08, amp2: 0.08 },
-  { id: 'diagonal', label: 'Pola diagonal', u1: 18, v1: 18, u2: -14, v2: 22, amp1: 0.08, amp2: 0.08 },
-  { id: 'highfreq', label: 'Frekuensi tinggi', u1: 64, v1: 0, u2: 0, v2: 72, amp1: 0.1, amp2: 0.1 },
+  { id: 'default', label: 'Default grid', u1: 24, v1: 0, u2: 0, v2: 32, amp1: 0.08, amp2: 0.08 },
+  { id: 'diagonal', label: 'Diagonal stripes', u1: 18, v1: 18, u2: -14, v2: 22, amp1: 0.08, amp2: 0.08 },
+  { id: 'highfreq', label: 'Fine stripes', u1: 64, v1: 0, u2: 0, v2: 72, amp1: 0.1, amp2: 0.1 },
 ];
 
 function clampInt(val: number, min: number, max: number): number {
@@ -104,7 +104,7 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
       })
       .catch((err) => {
         if (seq === sourceSeqRef.current) {
-          setErrorMessage(err instanceof Error ? err.message : 'Gagal memuat citra contoh camera.');
+          setErrorMessage(err instanceof Error ? err.message : 'Failed to load camera sample.');
         }
       })
       .finally(() => {
@@ -140,7 +140,7 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
       };
     }
     if (clean.width < 8 || clean.height < 8) {
-      setErrorMessage('Ukuran gambar terlalu kecil untuk eksperimen sinusoid (minimal 8 x 8 piksel).');
+      setErrorMessage('Image is too small for the sinusoid test (minimum 8 x 8 pixels).');
       setResult(null);
       setRunning(false);
       return () => {
@@ -170,7 +170,7 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
         setResult(res);
       } catch (err) {
         if (seq !== runSeqRef.current || err instanceof SupersededRequestError) return;
-        setErrorMessage(err instanceof Error ? err.message : 'Gagal menjalankan eksperimen sintetis.');
+        setErrorMessage(err instanceof Error ? err.message : 'Could not run the stripe test.');
       } finally {
         if (seq === runSeqRef.current) setRunning(false);
       }
@@ -193,14 +193,14 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
       const loaded = await loadImageFromFile(file, DEFAULT_MAX_DIMENSION);
       if (seq !== sourceSeqRef.current) return;
       if (loaded.width < 8 || loaded.height < 8) {
-        setErrorMessage('Ukuran gambar terlalu kecil untuk eksperimen sinusoid (minimal 8 x 8 piksel).');
+        setErrorMessage('Image is too small for the sinusoid test (minimum 8 x 8 pixels).');
         setClean(null);
         return;
       }
       setClean(loaded);
     } catch (err) {
       if (seq !== sourceSeqRef.current) return;
-      setErrorMessage(err instanceof Error ? err.message : 'Gagal membaca gambar referensi bersih.');
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to read clean reference image.');
     } finally {
       if (seq === sourceSeqRef.current) setLoadingSource(false);
     }
@@ -241,13 +241,13 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
   const handleDownloadExperimentCsv = () => {
     if (!result) return;
     downloadCsv(
-      ['Metode', 'PSNR_dB', 'SSIM'],
+      ['Method', 'PSNR_dB', 'SSIM'],
       [
-        ['Tanpa perbaikan', result.metrics.noCorrection.psnrDb, result.metrics.noCorrection.ssim],
+        ['No correction', result.metrics.noCorrection.psnrDb, result.metrics.noCorrection.ssim],
         ['Gaussian blur', result.metrics.gaussianBlur.psnrDb, result.metrics.gaussianBlur.ssim],
         ['Notch filter', result.metrics.notchFilter.psnrDb, result.metrics.notchFilter.ssim],
       ],
-      'hasil_eksperimen_fft_notch.csv',
+      'fft_notch_experiment.csv',
     );
   };
 
@@ -256,7 +256,7 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
     downloadCsv(
       ['sigma', 'PSNR_dB', 'SSIM'],
       result.sweep.map((row) => [row.sigma, row.psnrDb, row.ssim]),
-      'analisis_sensitivitas_sigma.csv',
+      'sigma_sensitivity.csv',
     );
   };
 
@@ -269,33 +269,33 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
     >
       <div className="workspace-hero">
         <div>
-          <h2 className="page-heading">Lihat bagaimana frekuensi membentuk gangguan.</h2>
+          <h2 className="page-heading">See how repeating lines are cleaned.</h2>
           <p className="page-lead">
-            Tambahkan dua komponen sinusoid terkontrol (u, v), lalu ukur secara kuantitatif performa Gaussian notch filter dibanding Gaussian blur serta kurva sensitivitas sigma.
+            Add test stripes to a clean photo. Compare how well the line remover cleans them against simple blur.
           </p>
         </div>
         <div className="telemetry-pill" aria-live="polite">
           {clean
-            ? `${clean.width} x ${clean.height} px · (u1=${safeU1}, v1=${safeV1}) · (u2=${safeU2}, v2=${safeV2})`
-            : 'Menunggu citra referensi'}
+            ? `${clean.width} x ${clean.height} px · stripes (${safeU1}, ${safeV1}) and (${safeU2}, ${safeV2})`
+            : 'Waiting for a clean photo'}
         </div>
       </div>
 
       <div className="panel section-stack" style={{ gap: '1rem' }}>
         <div className="panel-header" style={{ marginBottom: 0 }}>
           <div>
-            <h3 className="panel-title">Sumber citra bersih dan parameter gangguan</h3>
+            <h3 className="panel-title">Clean photo and stripe settings</h3>
             <p className="panel-subtitle">
-              u adalah jumlah siklus arah horizontal (x), v adalah jumlah siklus arah vertikal (y).
+              Horizontal stripes repeat left to right. Vertical stripes repeat top to bottom.
             </p>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
             {loadingSource || running ? (
               <span className="busy-pill" role="status" aria-live="polite">
-                {loadingSource ? 'Memuat citra...' : 'Menghitung eksperimen...'}
+                {loadingSource ? 'Loading photo...' : 'Running test...'}
               </span>
             ) : null}
-            <div className="btn-segmented" role="group" aria-label="Pilih sumber gambar referensi">
+            <div className="btn-segmented" role="group" aria-label="Select clean photo source">
               <button
                 type="button"
                 className="btn btn-compact btn-toggle"
@@ -306,7 +306,7 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
                   setSourceMode('camera');
                 }}
               >
-                Contoh skimage.camera
+                Sample photo
               </button>
               <button
                 type="button"
@@ -322,7 +322,7 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
                   setResult(null);
                 }}
               >
-                Upload gambar sendiri
+                Upload own photo
               </button>
             </div>
           </div>
@@ -331,7 +331,7 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
         {sourceMode === 'upload' ? (
           <div className="file-dropzone">
             <label htmlFor={uploadId} className="file-dropzone-label">
-              Upload gambar referensi bersih (PNG, JPG, WebP)
+              Upload a clean photo (PNG, JPG, WebP)
             </label>
             <input
               id={uploadId}
@@ -342,13 +342,13 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
             />
             <span className="file-dropzone-hint">
               {clean
-                ? `Aktif: ${clean.name} (${clean.width} x ${clean.height} px${clean.wasResized ? `, diubah dari ${clean.originalWidth} x ${clean.originalHeight}` : ''})`
-                : 'Belum ada gambar referensi diunggah.'}
+                ? `Active: ${clean.name} (${clean.width} x ${clean.height} px${clean.wasResized ? `, resized from ${clean.originalWidth} x ${clean.originalHeight}` : ''})`
+                : 'No photo uploaded yet.'}
             </span>
           </div>
         ) : null}
 
-        <div className="chip-list" aria-label="Preset pasangan frekuensi sinusoid">
+        <div className="chip-list" aria-label="Stripe pattern presets">
           {PRESETS.map((preset) => (
             <button
               key={preset.id}
@@ -364,7 +364,7 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
         <div className="control-grid control-grid-4">
           <div className="field">
             <label htmlFor={u1Id} className="field-label">
-              <span>Frekuensi u1 (x)</span>
+              <span>Horizontal stripes 1</span>
               <span className="mono-value">1..{maxU}</span>
             </label>
             <input
@@ -381,7 +381,7 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
 
           <div className="field">
             <label htmlFor={v1Id} className="field-label">
-              <span>Frekuensi v1 (y)</span>
+              <span>Vertical stripes 1</span>
               <span className="mono-value">-{maxV}..{maxV}</span>
             </label>
             <input
@@ -398,7 +398,7 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
 
           <div className="field">
             <label htmlFor={u2Id} className="field-label">
-              <span>Frekuensi u2 (x)</span>
+              <span>Horizontal stripes 2</span>
               <span className="mono-value">-{maxU}..{maxU}</span>
             </label>
             <input
@@ -415,7 +415,7 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
 
           <div className="field">
             <label htmlFor={v2Id} className="field-label">
-              <span>Frekuensi v2 (y)</span>
+              <span>Vertical stripes 2</span>
               <span className="mono-value">1..{maxV}</span>
             </label>
             <input
@@ -432,7 +432,7 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
 
           <div className="field">
             <label htmlFor={amp1Id} className="field-label">
-              <span>Amplitudo 1</span>
+              <span>Stripe strength 1</span>
               <span className="mono-value">{amp1.toFixed(2)}</span>
             </label>
             <input
@@ -449,7 +449,7 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
 
           <div className="field">
             <label htmlFor={amp2Id} className="field-label">
-              <span>Amplitudo 2</span>
+              <span>Stripe strength 2</span>
               <span className="mono-value">{amp2.toFixed(2)}</span>
             </label>
             <input
@@ -466,7 +466,7 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
 
           <div className="field">
             <label htmlFor={notchSigmaId} className="field-label">
-              <span>Sigma notch eksperimen</span>
+              <span>Cleanup width</span>
               <span className="mono-value">{notchSigma.toFixed(1)}</span>
             </label>
             <input
@@ -483,7 +483,7 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
 
           <div className="field">
             <label htmlFor={blurSigmaId} className="field-label">
-              <span>Sigma Gaussian blur</span>
+              <span>Simple blur strength</span>
               <span className="mono-value">{blurSigma.toFixed(1)}</span>
             </label>
             <input
@@ -502,7 +502,7 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
 
       {errorMessage ? (
         <div className="status-banner status-banner-error" role="alert">
-          <span className="status-prefix">GALAT</span>
+          <span className="status-prefix">ERROR</span>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
             <span>{errorMessage}</span>
             {sourceMode === 'camera' && !clean ? (
@@ -512,7 +512,7 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
                 style={{ alignSelf: 'flex-start' }}
                 onClick={loadCameraSample}
               >
-                Coba muat ulang contoh camera
+                Retry sample photo
               </button>
             ) : null}
           </div>
@@ -521,9 +521,9 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
 
       {sourceMode === 'upload' && !clean && !loadingSource ? (
         <div className="empty-state">
-          <h2>Menunggu gambar referensi bersih</h2>
+          <h2>Waiting for a clean photo</h2>
           <p>
-            Unggah gambar bersih (minimal 8 x 8 piksel) pada kotak di atas untuk menjalankan simulasi gangguan sinusoid, atau kembali ke sampel bawaan skimage.camera.
+            Upload a clean photo above to run the stripe test, or switch back to the built-in sample photo.
           </p>
           <button
             type="button"
@@ -533,7 +533,7 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
               setSourceMode('camera');
             }}
           >
-            Gunakan sampel skimage.camera
+            Use sample photo
           </button>
         </div>
       ) : null}
@@ -541,7 +541,7 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
       {(loadingSource || running) && (!clean || !result) ? (
         <div className="panel loading-panel" role="status" aria-live="polite">
           <span className="busy-pill">
-            {loadingSource ? 'Memuat citra referensi...' : 'Menjalankan eksperimen FFT 2D dan kurva sigma...'}
+            {loadingSource ? 'Loading photo...' : 'Running stripe cleanup test...'}
           </span>
         </div>
       ) : null}
@@ -551,19 +551,19 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
           <div className="panel section-stack stack-lg">
             <div className="panel-header" style={{ marginBottom: 0 }}>
               <div>
-                <h3 className="panel-title">Visualisasi hasil eksperimen ({clean.width} x {clean.height} px)</h3>
+                <h3 className="panel-title">Test results ({clean.width} x {clean.height} px)</h3>
                 <p className="panel-subtitle">
-                  Pusat notch terhitung: {result.centers.map((c) => `(y=${c.y}, x=${c.x})`).join(', ')} beserta pasangan simetrisnya.
+                  Selected pattern dots: {result.centers.map((c) => `(y=${c.y}, x=${c.x})`).join(', ')} and mirror dots.
                 </p>
               </div>
-              <div className="btn-segmented" role="group" aria-label="Mode tampilan eksperimen">
+              <div className="btn-segmented" role="group" aria-label="Result view">
                 <button
                   type="button"
                   className="btn btn-compact btn-toggle"
                   aria-pressed={viewMode === 'grid'}
                   onClick={() => setViewMode('grid')}
                 >
-                  Grid 6 panel
+                  6-image grid
                 </button>
                 <button
                   type="button"
@@ -571,24 +571,24 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
                   aria-pressed={viewMode === 'split'}
                   onClick={() => setViewMode('split')}
                 >
-                  Pemisah geser + spektrum
+                  Split + pattern map
                 </button>
               </div>
             </div>
 
             {viewMode === 'grid' ? (
               <div className="image-grid-3">
-                <CanvasFigure title="1. Referensi bersih" data={clean.data} width={clean.width} height={clean.height} />
+                <CanvasFigure title="1. Clean photo" data={clean.data} width={clean.width} height={clean.height} />
                 <CanvasFigure
-                  title="2. Setelah diberi gangguan"
-                  note={`u1=${safeU1}, v1=${safeV1}; u2=${safeU2}, v2=${safeV2}`}
+                  title="2. With test stripes"
+                  note={`(${safeU1}, ${safeV1}); (${safeU2}, ${safeV2})`}
                   data={result.noisy}
                   width={clean.width}
                   height={clean.height}
                 />
                 <CanvasFigure
-                  title="3. Spektrum FFT 2D"
-                  note="log(1 + |F|)"
+                  title="3. Pattern map"
+                  note="Bright dots = stripes"
                   data={result.spectrum}
                   width={clean.width}
                   height={clean.height}
@@ -596,21 +596,21 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
                   autoScale
                 />
                 <CanvasFigure
-                  title="4. Mask notch"
-                  note={`sigma=${notchSigma.toFixed(1)}`}
+                  title="4. Filter mask"
+                  note={`width=${notchSigma.toFixed(1)}`}
                   data={result.mask}
                   width={clean.width}
                   height={clean.height}
                 />
                 <CanvasFigure
-                  title="5. Gaussian blur"
-                  note={`sigma=${blurSigma.toFixed(1)}`}
+                  title="5. Simple blur"
+                  note={`width=${blurSigma.toFixed(1)}`}
                   data={result.blurred}
                   width={clean.width}
                   height={clean.height}
                 />
                 <CanvasFigure
-                  title="6. Hasil notch filter"
+                  title="6. Cleaned photo"
                   note={`PSNR ${formatPsnr(result.metrics.notchFilter.psnrDb)}`}
                   data={result.restored}
                   width={clean.width}
@@ -620,14 +620,14 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
             ) : (
               <div className="workbench-split">
                 <div className="section-stack" style={{ gap: '0.75rem' }}>
-                  <div className="btn-segmented" role="group" aria-label="Pembanding sisi kiri">
+                  <div className="btn-segmented" role="group" aria-label="Left comparison image">
                     <button
                       type="button"
                       className="btn btn-compact btn-toggle"
                       aria-pressed={splitLeft === 'noisy'}
                       onClick={() => setSplitLeft('noisy')}
                     >
-                      Kiri: Setelah gangguan
+                      Left: With stripes
                     </button>
                     <button
                       type="button"
@@ -635,13 +635,13 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
                       aria-pressed={splitLeft === 'blurred'}
                       onClick={() => setSplitLeft('blurred')}
                     >
-                      Kiri: Gaussian blur
+                      Left: Simple blur
                     </button>
                   </div>
                   <ComparisonViewer
-                    leftLabel={splitLeft === 'noisy' ? 'Setelah gangguan' : 'Gaussian blur'}
+                    leftLabel={splitLeft === 'noisy' ? 'With stripes' : 'Simple blur'}
                     leftData={splitLeft === 'noisy' ? result.noisy : result.blurred}
-                    rightLabel="Hasil notch filter"
+                    rightLabel="Cleaned photo"
                     rightData={result.restored}
                     width={clean.width}
                     height={clean.height}
@@ -661,7 +661,7 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
 
             <div>
               <h3 className="panel-title" style={{ marginBottom: '0.6rem' }}>
-                Hasil pengukuran PSNR dan SSIM
+                Quality scores
               </h3>
               <MetricsTable metrics={result.metrics} />
             </div>
@@ -672,34 +672,34 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
                 className="btn btn-primary"
                 onClick={handleDownloadExperimentCsv}
               >
-                Unduh CSV hasil eksperimen
+                Save Scores (CSV)
               </button>
               <button
                 type="button"
                 className="btn"
                 onClick={() =>
-                  downloadArrayAsPng(result.noisy, clean.width, clean.height, '02_gambar_terganggu.png', 'gray')
+                  downloadArrayAsPng(result.noisy, clean.width, clean.height, '02_striped_photo.png', 'gray')
                 }
               >
-                Unduh gambar terganggu (PNG)
+                Save Striped (PNG)
               </button>
               <button
                 type="button"
                 className="btn"
                 onClick={() =>
-                  downloadArrayAsPng(result.restored, clean.width, clean.height, '04_hasil_notch.png', 'gray')
+                  downloadArrayAsPng(result.restored, clean.width, clean.height, '04_cleaned_photo.png', 'gray')
                 }
               >
-                Unduh hasil notch (PNG)
+                Save Cleaned (PNG)
               </button>
               <button
                 type="button"
                 className="btn"
                 onClick={() =>
-                  downloadArrayAsPng(result.mask, clean.width, clean.height, '05_notch_mask.png', 'gray')
+                  downloadArrayAsPng(result.mask, clean.width, clean.height, '05_filter_mask.png', 'gray')
                 }
               >
-                Unduh mask (PNG)
+                Save Mask (PNG)
               </button>
             </div>
           </div>
@@ -715,9 +715,9 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th scope="col">Sigma</th>
-                    <th scope="col">PSNR (dB)</th>
-                    <th scope="col">SSIM</th>
+                    <th scope="col">Width</th>
+                    <th scope="col">Clarity (PSNR)</th>
+                    <th scope="col">Detail (SSIM)</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -737,10 +737,10 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
 
             <div className="export-bar" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
               <button type="button" className="btn" onClick={handleDownloadSweepCsv}>
-                Unduh CSV sensitivitas sigma
+                Save Width Table (CSV)
               </button>
               <p className="panel-subtitle" style={{ margin: 0, maxWidth: '64ch' }}>
-                Catatan: eksperimen sintetis memakai koordinat frekuensi yang sudah diketahui. Performa ini tidak otomatis mewakili foto nyata dengan puncak gangguan yang belum diketahui.
+                Note: this test uses known stripe patterns. Real photos with unknown noise patterns can vary.
               </p>
             </div>
           </div>

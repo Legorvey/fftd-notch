@@ -1,64 +1,328 @@
-import { useCallback, useEffect, useId, useRef, useState, type ChangeEvent } from 'react';
-import { arrayToPngBytes, csvToBytes, downloadZip, type ZipEntry } from '../dsp/zip';
-import type { Point2D, QualityMetrics } from '../dsp/types';
 import {
-  DEFAULT_MAX_DIMENSION,
-  loadImageFromFile,
-  rasterizeCanvasSource,
-  type LoadedImageResult,
-} from '../utils/imageLoader';
-import { dspClient, SupersededRequestError } from '../workers/dspClient';
-import { CanvasFigure } from './CanvasFigure';
-import { ComparisonViewer } from './ComparisonViewer';
-import { MetricsTable } from './MetricsTable';
-import { SpectrumCanvas } from './SpectrumCanvas';
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ChangeEvent,
+} from 'react';
+import { normalizeGrayscaleFromRGBA } from '../dsp/notch';
+import type { Point2D } from '../dsp/types';
+import type {
+  ButterworthOrder,
+  LiveDiagnostics,
+  LiveFilterConfig,
+  LiveMaxFps,
+  LivePerfProfile,
+  LivePreset,
+  LiveResolution,
+  NormalizedPeak,
+  NotchFilterType,
+} from '../dsp/live/types';
+import type { LoadedImageResult } from '../utils/imageLoader';
+import { LiveCameraClient } from '../workers/liveCameraClient';
+import { LiveSplitCanvas } from './LiveSplitCanvas';
+import { SignalAnalyzerDrawer } from './SignalAnalyzerDrawer';
 
-interface CameraResult {
-  status: 'simulated' | 'filtered' | 'no_peak';
-  message: string;
-  working: Float64Array;
-  restored: Float64Array;
-  blurred: Float64Array | null;
-  spectrum: Float64Array;
-  filteredSpectrum: Float64Array;
-  mask: Float64Array;
+export interface LabHandoffData {
+  image: LoadedImageResult;
   centers: Point2D[];
-  metrics: {
-    noCorrection: QualityMetrics;
-    gaussianBlur: QualityMetrics;
-    notchFilter: QualityMetrics;
-  } | null;
+  notchSigma: number;
+}
+
+interface CameraTabProps {
+  isActive?: boolean;
+  onSendToLab?: (payload: LabHandoffData) => void;
 }
 
 type CameraLifecycleState = 'idle' | 'requesting' | 'ready' | 'denied' | 'unavailable';
 
-interface CameraTabProps {
-  isActive?: boolean;
+interface CapturedFrameState {
+  width: number;
+  height: number;
+  rawRgba: Uint8ClampedArray;
+  restoredRgba: Uint8ClampedArray;
+  workerMs: number;
+  peaks: NormalizedPeak[];
+  diagnostics: LiveDiagnostics;
+  sourceName: string;
+  processedPreset: LivePreset;
 }
 
-export function CameraTab({ isActive = true }: CameraTabProps) {
-  const [mode, setMode] = useState<'real' | 'simulation'>('real');
-  const [notchSigma, setNotchSigma] = useState(1.2);
-  const [captured, setCaptured] = useState<LoadedImageResult | null>(null);
-  const [result, setResult] = useState<CameraResult | null>(null);
+const PROFILE_STORAGE_KEY = 'fftd-notch-live-profile';
+const MAX_CAPTURE_DIM = 1024;
+const DIAG_INTERVAL_MS = 140;
+const HUD_INTERVAL_MS = 180;
 
+const PRESET_OPTIONS: ReadonlyArray<{ id: LivePreset; label: string }> = [
+  { id: 'low-light', label: 'Low Light' },
+  { id: 'anti-moire', label: 'Remove Lines' },
+  { id: 'impulse', label: 'Remove Dots' },
+  { id: 'original', label: 'Original' },
+];
+
+function readSavedProfile(): LivePerfProfile {
+  try {
+    const raw = window.localStorage.getItem(PROFILE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<LivePerfProfile>;
+      const resolution: LiveResolution = parsed.resolution === 128 ? 128 : 256;
+      const maxFps: LiveMaxFps = parsed.maxFps === 15 ? 15 : 30;
+      return { resolution, maxFps };
+    }
+  } catch {
+    // Fallback to balanced defaults when storage is unavailable.
+  }
+  return { resolution: 256, maxFps: 30 };
+}
+
+function fitEvenDimensions(
+  srcW: number,
+  srcH: number,
+  maxSide: number,
+): { width: number; height: number } {
+  const safeW = Math.max(16, srcW);
+  const safeH = Math.max(16, srcH);
+  const scale = Math.min(1, maxSide / Math.max(safeW, safeH));
+  const w = Math.max(16, Math.round((safeW * scale) / 2) * 2);
+  const h = Math.max(16, Math.round((safeH * scale) / 2) * 2);
+  return { width: w, height: h };
+}
+
+function peaksToLabCenters(
+  peaks: readonly NormalizedPeak[],
+  width: number,
+  height: number,
+): Point2D[] {
+  const dcX = Math.floor(width / 2);
+  const dcY = Math.floor(height / 2);
+  return peaks.map((p) => ({
+    x: (((dcX + Math.round(p.cyclesX)) % width) + width) % width,
+    y: (((dcY + Math.round(p.cyclesY)) % height) + height) % height,
+  }));
+}
+
+async function rgbaToPngBlob(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+): Promise<Blob> {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D unavailable for PNG export.');
+  const copy = new Uint8ClampedArray(rgba.length);
+  copy.set(rgba);
+  ctx.putImageData(new ImageData(copy, width, height), 0, 0);
+  return new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      canvas.width = 0;
+      canvas.height = 0;
+      if (blob) resolve(blob);
+      else reject(new Error('Failed to encode PNG.'));
+    }, 'image/png');
+  });
+}
+
+async function decodeUploadToRgba(
+  file: File,
+  maxDim: number,
+): Promise<{ width: number; height: number; rgba: Uint8ClampedArray; name: string }> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Could not decode selected image.'));
+      el.src = url;
+    });
+    const { width, height } = fitEvenDimensions(img.naturalWidth, img.naturalHeight, maxDim);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) throw new Error('Canvas 2D unavailable.');
+    ctx.drawImage(img, 0, 0, width, height);
+    const data = ctx.getImageData(0, 0, width, height).data;
+    canvas.width = 0;
+    canvas.height = 0;
+    return {
+      width,
+      height,
+      rgba: new Uint8ClampedArray(data),
+      name: file.name || 'photo.png',
+    };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export function CameraTab({ isActive = true, onSendToLab }: CameraTabProps) {
   const [cameraState, setCameraState] = useState<CameraLifecycleState>('idle');
-  const [processing, setProcessing] = useState(false);
-  const [zipping, setZipping] = useState(false);
+  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
+  const [preset, setPreset] = useState<LivePreset>('low-light');
+  const [notchType, setNotchType] = useState<NotchFilterType>('gaussian');
+  const [butterworthOrder, setButterworthOrder] = useState<ButterworthOrder>(2);
+  const [notchSigma, setNotchSigma] = useState(1.6);
+  const [zThresh, setZThresh] = useState(5.5);
+  const [wienerGain, setWienerGain] = useState(1.8);
+  const [toneBoost, setToneBoost] = useState(0.75);
+  const [lockedPeaks, setLockedPeaks] = useState<NormalizedPeak[] | null>(null);
+  const [perfProfile, setPerfProfile] = useState<LivePerfProfile>(readSavedProfile);
+
+  const [splitEnabled, setSplitEnabled] = useState(false);
+  const [analyzerOpen, setAnalyzerOpen] = useState(false);
+  const [includeSpatialSpectrum, setIncludeSpatialSpectrum] = useState(false);
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 1024px)').matches
+      : false,
+  );
+
+  const [viewSize, setViewSize] = useState({ width: 256, height: 192 });
+  const [liveFps, setLiveFps] = useState<number | null>(null);
+  const [liveWorkerMs, setLiveWorkerMs] = useState<number | null>(null);
+  const [livePeakCount, setLivePeakCount] = useState(0);
+  const [diagnostics, setDiagnostics] = useState<LiveDiagnostics | null>(null);
+  const [captured, setCaptured] = useState<CapturedFrameState | null>(null);
+  const [capturing, setCapturing] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const workCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rawCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const restoredCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
+
   const streamRef = useRef<MediaStream | null>(null);
+  const clientRef = useRef<LiveCameraClient | null>(null);
+  const rafRef = useRef<number | null>(null);
   const isActiveRef = useRef(isActive);
   const permissionSeqRef = useRef(0);
-  const seqRef = useRef(0);
-  const sigmaId = useId();
-  const fallbackUploadId = useId();
+  const captureSeqRef = useRef(0);
+  const reprocessTimerRef = useRef<number | null>(null);
 
+  const latestPeaksRef = useRef<NormalizedPeak[]>([]);
+  const lastSubmitMsRef = useRef(0);
+  const lastFrameDoneMsRef = useRef(0);
+  const lastDiagMsRef = useRef(0);
+  const lastHudMsRef = useRef(0);
+  const emaFpsRef = useRef<number | null>(null);
+
+  const configRef = useRef<LiveFilterConfig>({
+    preset,
+    notchType,
+    butterworthOrder,
+    notchSigma,
+    zThresh,
+    wienerGain,
+    toneBoost,
+    lockedPeaks,
+  });
+  configRef.current = {
+    preset,
+    notchType,
+    butterworthOrder,
+    notchSigma,
+    zThresh,
+    wienerGain,
+    toneBoost,
+    lockedPeaks,
+  };
+
+  const perfProfileRef = useRef(perfProfile);
+  perfProfileRef.current = perfProfile;
+  const splitEnabledRef = useRef(splitEnabled);
+  splitEnabledRef.current = splitEnabled;
+  const analyzerOpenRef = useRef(analyzerOpen);
+  analyzerOpenRef.current = analyzerOpen;
+  const includeSpatialSpectrumRef = useRef(includeSpatialSpectrum);
+  includeSpatialSpectrumRef.current = includeSpatialSpectrum;
+  const capturedRef = useRef(captured);
+  capturedRef.current = captured;
   isActiveRef.current = isActive;
+
+  const uploadInputId = useId();
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(perfProfile));
+    } catch {
+      // Ignore storage failures in restricted browsing modes.
+    }
+  }, [perfProfile]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    setIsDesktop(mql.matches);
+    mql.addEventListener?.('change', onChange);
+    return () => mql.removeEventListener?.('change', onChange);
+  }, []);
+
+  const ensureClient = useCallback((): LiveCameraClient => {
+    if (!clientRef.current) {
+      const client = new LiveCameraClient();
+      client.setHandlers(
+        (res) => {
+          const now = performance.now();
+          if (lastFrameDoneMsRef.current > 0) {
+            const dt = now - lastFrameDoneMsRef.current;
+            if (dt > 1 && dt < 2000) {
+              const instFps = 1000 / dt;
+              emaFpsRef.current =
+                emaFpsRef.current === null ? instFps : emaFpsRef.current * 0.8 + instFps * 0.2;
+            }
+          }
+          lastFrameDoneMsRef.current = now;
+          latestPeaksRef.current = res.activePeaks;
+
+          if (!capturedRef.current && restoredCanvasRef.current) {
+            const canvas = restoredCanvasRef.current;
+            if (canvas.width !== res.activeW) canvas.width = res.activeW;
+            if (canvas.height !== res.activeH) canvas.height = res.activeH;
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.putImageData(
+                new ImageData(new Uint8ClampedArray(res.rgbaBuffer), res.activeW, res.activeH),
+                0,
+                0,
+              );
+            }
+          }
+
+          if (res.diagnostics) {
+            setDiagnostics(res.diagnostics);
+          }
+          if (now - lastHudMsRef.current >= HUD_INTERVAL_MS) {
+            lastHudMsRef.current = now;
+            setLiveWorkerMs(res.workerMs);
+            setLivePeakCount(res.activePeaks.length);
+            if (emaFpsRef.current !== null) setLiveFps(emaFpsRef.current);
+          }
+        },
+        (message) => {
+          setCameraError(message);
+        },
+      );
+      clientRef.current = client;
+    }
+    return clientRef.current;
+  }, []);
+
+  const stopLoop = useCallback(() => {
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
 
   const stopStream = useCallback(() => {
     permissionSeqRef.current++;
+    stopLoop();
     if (streamRef.current) {
       for (const track of streamRef.current.getTracks()) {
         track.stop();
@@ -68,11 +332,14 @@ export function CameraTab({ isActive = true }: CameraTabProps) {
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
+    clientRef.current?.dispose();
+    clientRef.current = null;
+    emaFpsRef.current = null;
+    lastFrameDoneMsRef.current = 0;
+    setLiveFps(null);
     setCameraState((prev) => (prev === 'ready' || prev === 'requesting' ? 'idle' : prev));
-  }, []);
+  }, [stopLoop]);
 
-  // Stop media tracks when tab becomes hidden or document visibility changes.
-  // Preserves captured frame and restoration results in session state.
   useEffect(() => {
     if (!isActive) {
       stopStream();
@@ -90,395 +357,748 @@ export function CameraTab({ isActive = true }: CameraTabProps) {
     };
   }, [stopStream]);
 
-  const startCamera = async () => {
-    setCameraError(null);
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraState('unavailable');
-      setCameraError(
-        'Browser ini tidak mendukung akses kamera web. Gunakan unggah foto perangkat di sebelah kiri.',
-      );
+  const displayWidth = captured ? captured.width : viewSize.width;
+  const displayHeight = captured ? captured.height : viewSize.height;
+
+  // Paint captured frame AFTER React commits the canvas dimensions (avoids dimension-change wipe).
+  useEffect(() => {
+    if (!captured) return;
+    const rawCanvas = rawCanvasRef.current;
+    if (rawCanvas) {
+      if (rawCanvas.width !== captured.width) rawCanvas.width = captured.width;
+      if (rawCanvas.height !== captured.height) rawCanvas.height = captured.height;
+      const rCtx = rawCanvas.getContext('2d');
+      if (rCtx) {
+        const copy = new Uint8ClampedArray(captured.rawRgba.length);
+        copy.set(captured.rawRgba);
+        rCtx.putImageData(new ImageData(copy, captured.width, captured.height), 0, 0);
+      }
+    }
+    const outCanvas = restoredCanvasRef.current;
+    if (outCanvas) {
+      if (outCanvas.width !== captured.width) outCanvas.width = captured.width;
+      if (outCanvas.height !== captured.height) outCanvas.height = captured.height;
+      const oCtx = outCanvas.getContext('2d');
+      if (oCtx) {
+        const copy = new Uint8ClampedArray(captured.restoredRgba.length);
+        copy.set(captured.restoredRgba);
+        oCtx.putImageData(new ImageData(copy, captured.width, captured.height), 0, 0);
+      }
+    }
+  }, [captured, displayWidth, displayHeight]);
+
+  // Live requestAnimationFrame loop with worker drop-frame guard.
+  useEffect(() => {
+    if (cameraState !== 'ready' || captured !== null || !isActive) {
+      stopLoop();
       return;
     }
 
-    const reqSeq = ++permissionSeqRef.current;
-    setCameraState('requesting');
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment', width: { ideal: 1024 }, height: { ideal: 768 } },
-        audio: false,
-      });
-
-      // Handle late-resolving permission promise after tab switched away or cancelled.
-      if (!isActiveRef.current || reqSeq !== permissionSeqRef.current || document.hidden) {
-        for (const track of stream.getTracks()) {
-          track.stop();
-        }
+    const client = ensureClient();
+    const tick = (now: number) => {
+      rafRef.current = window.requestAnimationFrame(tick);
+      const video = videoRef.current;
+      if (!video || video.readyState < 2 || video.videoWidth < 16 || video.videoHeight < 16) {
         return;
       }
 
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
+      const minInterval = 1000 / perfProfileRef.current.maxFps;
+      if (now - lastSubmitMsRef.current < minInterval || client.isBusy()) {
+        return;
       }
-      setCameraState('ready');
-    } catch (err) {
-      if (reqSeq !== permissionSeqRef.current) return;
-      const name = err instanceof Error ? err.name : '';
-      if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-        setCameraState('unavailable');
-        setCameraError(
-          'Perangkat kamera tidak ditemukan. Anda tetap dapat mengunggah foto dari perangkat di sebelah kiri.',
-        );
-      } else {
-        setCameraState('denied');
-        setCameraError(
-          'Izin kamera ditolak atau sedang digunakan aplikasi lain. Anda tetap dapat mengunggah foto dari perangkat.',
-        );
-      }
-    }
-  };
 
-  const captureFrame = () => {
-    const video = videoRef.current;
-    if (!video || video.videoWidth < 16 || video.videoHeight < 16) {
-      setCameraError('Aliran video kamera belum siap untuk diambil.');
-      return;
-    }
-    try {
-      const frame = rasterizeCanvasSource(
-        video,
+      const { width: activeW, height: activeH } = fitEvenDimensions(
         video.videoWidth,
         video.videoHeight,
-        'kamera_web.png',
-        DEFAULT_MAX_DIMENSION,
+        perfProfileRef.current.resolution,
       );
-      setCaptured(frame);
+
+      setViewSize((prev) =>
+        prev.width === activeW && prev.height === activeH ? prev : { width: activeW, height: activeH },
+      );
+
+      if (!workCanvasRef.current) {
+        workCanvasRef.current = document.createElement('canvas');
+      }
+      const work = workCanvasRef.current;
+      if (work.width !== activeW) work.width = activeW;
+      if (work.height !== activeH) work.height = activeH;
+      const wCtx = work.getContext('2d', { willReadFrequently: true });
+      if (!wCtx) return;
+
+      wCtx.drawImage(video, 0, 0, activeW, activeH);
+      const imageData = wCtx.getImageData(0, 0, activeW, activeH);
+
+      if (splitEnabledRef.current && rawCanvasRef.current) {
+        const rc = rawCanvasRef.current;
+        if (rc.width !== activeW) rc.width = activeW;
+        if (rc.height !== activeH) rc.height = activeH;
+        rc.getContext('2d')?.putImageData(imageData, 0, 0);
+      }
+
+      const wantDiag =
+        analyzerOpenRef.current && now - lastDiagMsRef.current >= DIAG_INTERVAL_MS;
+      if (wantDiag) lastDiagMsRef.current = now;
+
+      const sent = client.submitFrame({
+        activeW,
+        activeH,
+        rgbaBuffer: imageData.data.buffer,
+        config: configRef.current,
+        wantDiagnostics: wantDiag,
+        includeSpatialSpectrum: includeSpatialSpectrumRef.current,
+      });
+      if (sent) {
+        lastSubmitMsRef.current = now;
+      }
+    };
+
+    rafRef.current = window.requestAnimationFrame(tick);
+    return () => stopLoop();
+  }, [cameraState, captured, isActive, ensureClient, stopLoop]);
+
+  const startCameraWithFacing = useCallback(
+    async (targetFacing: 'environment' | 'user') => {
       setCameraError(null);
-    } catch (err) {
-      setCameraError(err instanceof Error ? err.message : 'Gagal menangkap frame dari kamera.');
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setCameraState('unavailable');
+        setCameraError('Camera access is not supported in this browser. Upload a photo instead.');
+        return;
+      }
+
+      // Stop any active tracks before switching cameras.
+      if (streamRef.current) {
+        for (const track of streamRef.current.getTracks()) track.stop();
+        streamRef.current = null;
+      }
+
+      const reqSeq = ++permissionSeqRef.current;
+      setCameraState('requesting');
+      try {
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: targetFacing, width: { ideal: 1024 }, height: { ideal: 768 } },
+            audio: false,
+          });
+        } catch (err) {
+          const errName = err instanceof Error ? err.name : '';
+          if (errName === 'OverconstrainedError' || errName === 'ConstraintNotSatisfiedError') {
+            stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          } else {
+            throw err;
+          }
+        }
+
+        if (!isActiveRef.current || reqSeq !== permissionSeqRef.current || document.hidden) {
+          for (const track of stream.getTracks()) track.stop();
+          return;
+        }
+
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play();
+        }
+        setCaptured(null);
+        setCameraState('ready');
+      } catch (err) {
+        if (reqSeq !== permissionSeqRef.current) return;
+        const name = err instanceof Error ? err.name : '';
+        if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+          setCameraState('unavailable');
+          setCameraError('No camera device found. Upload a photo to process it locally.');
+        } else {
+          setCameraState('denied');
+          setCameraError('Camera permission was denied or the device is busy. Upload a photo instead.');
+        }
+      }
+    },
+    [],
+  );
+
+  const handleStartCamera = () => {
+    void startCameraWithFacing(facingMode);
+  };
+
+  const handleFlipCamera = () => {
+    const next = facingMode === 'environment' ? 'user' : 'environment';
+    setFacingMode(next);
+    if (cameraState === 'ready') {
+      void startCameraWithFacing(next);
     }
   };
 
-  const handleFallbackUpload = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
+  const runStillProcess = useCallback(
+    async (
+      rawRgba: Uint8ClampedArray,
+      width: number,
+      height: number,
+      sourceName: string,
+      cfg: LiveFilterConfig,
+    ) => {
+      if (reprocessTimerRef.current !== null) {
+        window.clearTimeout(reprocessTimerRef.current);
+        reprocessTimerRef.current = null;
+      }
+      const seq = ++captureSeqRef.current;
+      setCapturing(true);
+      setCameraError(null);
+      try {
+        const client = ensureClient();
+        const copy = new Uint8ClampedArray(rawRgba.length);
+        copy.set(rawRgba);
+        const res = await client.processCapture({
+          width,
+          height,
+          rgbaBuffer: copy.buffer,
+          config: cfg,
+        });
+        if (seq !== captureSeqRef.current) return;
+        const restoredRgba = new Uint8ClampedArray(res.rgbaBuffer);
+        latestPeaksRef.current = res.activePeaks;
+        setDiagnostics(res.diagnostics);
+        setLiveWorkerMs(res.workerMs);
+        setLivePeakCount(res.activePeaks.length);
+        setCaptured({
+          width: res.width,
+          height: res.height,
+          rawRgba,
+          restoredRgba,
+          workerMs: res.workerMs,
+          peaks: res.activePeaks,
+          diagnostics: res.diagnostics,
+          sourceName,
+          processedPreset: cfg.preset,
+        });
+      } catch (err) {
+        if (seq !== captureSeqRef.current) return;
+        setCameraError(err instanceof Error ? err.message : 'Failed to process captured frame.');
+      } finally {
+        if (seq === captureSeqRef.current) setCapturing(false);
+      }
+    },
+    [ensureClient],
+  );
+
+  // Re-run still restoration smoothly when the user adjusts presets/sliders on a captured/uploaded image.
+  const capturedRawRef = useRef<{
+    rawRgba: Uint8ClampedArray;
+    width: number;
+    height: number;
+    sourceName: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!captured) {
+      capturedRawRef.current = null;
+      return;
+    }
+    capturedRawRef.current = {
+      rawRgba: captured.rawRgba,
+      width: captured.width,
+      height: captured.height,
+      sourceName: captured.sourceName,
+    };
+  }, [captured]);
+
+  useEffect(() => {
+    const still = capturedRawRef.current;
+    if (!still) return;
+    if (reprocessTimerRef.current !== null) {
+      window.clearTimeout(reprocessTimerRef.current);
+    }
+    reprocessTimerRef.current = window.setTimeout(() => {
+      reprocessTimerRef.current = null;
+      const latestStill = capturedRawRef.current;
+      if (!latestStill) return;
+      void runStillProcess(
+        latestStill.rawRgba,
+        latestStill.width,
+        latestStill.height,
+        latestStill.sourceName,
+        {
+          preset,
+          notchType,
+          butterworthOrder,
+          notchSigma,
+          zThresh,
+          wienerGain,
+          toneBoost,
+          lockedPeaks,
+        },
+      );
+    }, 90);
+    return () => {
+      if (reprocessTimerRef.current !== null) {
+        window.clearTimeout(reprocessTimerRef.current);
+        reprocessTimerRef.current = null;
+      }
+    };
+  }, [preset, notchType, butterworthOrder, notchSigma, zThresh, wienerGain, toneBoost, lockedPeaks, runStillProcess]);
+
+  const handleCapture = async () => {
+    const video = videoRef.current;
+    if (!video || video.videoWidth < 16 || video.videoHeight < 16) {
+      setCameraError('Video stream is not ready to capture.');
+      return;
+    }
+    const { width, height } = fitEvenDimensions(video.videoWidth, video.videoHeight, MAX_CAPTURE_DIM);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      setCameraError('Canvas 2D unavailable.');
+      return;
+    }
+    ctx.drawImage(video, 0, 0, width, height);
+    const rawRgba = new Uint8ClampedArray(ctx.getImageData(0, 0, width, height).data);
+    canvas.width = 0;
+    canvas.height = 0;
+    await runStillProcess(rawRgba, width, height, 'camera_capture.png', configRef.current);
+  };
+
+  const handleUploadFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     setCameraError(null);
     try {
-      const loaded = await loadImageFromFile(file, DEFAULT_MAX_DIMENSION);
-      setCaptured(loaded);
+      const decoded = await decodeUploadToRgba(file, MAX_CAPTURE_DIM);
+      await runStillProcess(
+        decoded.rgba,
+        decoded.width,
+        decoded.height,
+        decoded.name,
+        configRef.current,
+      );
     } catch (err) {
-      setCameraError(err instanceof Error ? err.message : 'Gagal membaca foto.');
+      setCameraError(err instanceof Error ? err.message : 'Failed to load photo.');
     }
   };
 
-  useEffect(() => {
-    const seq = ++seqRef.current;
-    if (!captured) {
-      setResult(null);
-      setProcessing(false);
-      return () => {
-        seqRef.current++;
-      };
+  const handleToggleLock = () => {
+    if (lockedPeaks !== null) {
+      setLockedPeaks(null);
+      clientRef.current?.resetTracker();
+      return;
     }
+    const snapshot =
+      latestPeaksRef.current.length > 0
+        ? latestPeaksRef.current
+        : captured?.peaks ?? [];
+    setLockedPeaks(snapshot.map((p) => ({ ...p })));
+  };
 
-    setProcessing(true);
-    setCameraError(null);
-
-    const timer = window.setTimeout(async () => {
-      try {
-        const res = await dspClient.processCameraFrame({
-          width: captured.width,
-          height: captured.height,
-          clean: captured.data,
-          mode,
-          notchSigma,
-        });
-        if (seq !== seqRef.current) return;
-        setResult(res);
-      } catch (err) {
-        if (seq !== seqRef.current || err instanceof SupersededRequestError) return;
-        setCameraError(err instanceof Error ? err.message : 'Gagal memproses foto kamera.');
-      } finally {
-        if (seq === seqRef.current) setProcessing(false);
+  const handleSavePng = async (preferShare = false) => {
+    if (!captured) return;
+    setSaving(true);
+    try {
+      const blob = await rgbaToPngBlob(captured.restoredRgba, captured.width, captured.height);
+      const filename = `fftd_${preset}_restored.png`;
+      if (preferShare && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        const file = new File([blob], filename, { type: 'image/png' });
+        if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: 'Restored photo' });
+          return;
+        }
       }
-    }, 90);
-
-    return () => {
-      seqRef.current++;
-      window.clearTimeout(timer);
-    };
-  }, [captured, mode, notchSigma]);
-
-  const handleDownloadCameraZip = async () => {
-    if (!captured || !result) return;
-    const entries: ZipEntry[] = [
-      {
-        name: '01_foto_asli.png',
-        data: await arrayToPngBytes(captured.data, captured.width, captured.height, 'gray'),
-      },
-      {
-        name: '02_citra_uji.png',
-        data: await arrayToPngBytes(result.working, captured.width, captured.height, 'gray'),
-      },
-      {
-        name: '03_spektrum_fft.png',
-        data: await arrayToPngBytes(result.spectrum, captured.width, captured.height, 'inferno', true),
-      },
-      {
-        name: '04_notch_mask.png',
-        data: await arrayToPngBytes(result.mask, captured.width, captured.height, 'gray'),
-      },
-      {
-        name: '05_hasil_notch.png',
-        data: await arrayToPngBytes(result.restored, captured.width, captured.height, 'gray'),
-      },
-    ];
-    if (result.blurred) {
-      entries.push({
-        name: '06_gaussian_blur.png',
-        data: await arrayToPngBytes(result.blurred, captured.width, captured.height, 'gray'),
-      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.rel = 'noopener';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (err) {
+      if (err instanceof Error && err.name !== 'AbortError') {
+        setCameraError(err.message);
+      }
+    } finally {
+      setSaving(false);
     }
-    if (result.metrics) {
-      entries.push({
-        name: 'metrik_kamera.csv',
-        data: csvToBytes(
-          ['Metode', 'PSNR_dB', 'SSIM'],
-          [
-            ['Tanpa perbaikan', result.metrics.noCorrection.psnrDb, result.metrics.noCorrection.ssim],
-            ['Gaussian blur', result.metrics.gaussianBlur.psnrDb, result.metrics.gaussianBlur.ssim],
-            ['Notch filter', result.metrics.notchFilter.psnrDb, result.metrics.notchFilter.ssim],
-          ],
-        ),
+  };
+
+  const handleFreezeToLab = () => {
+    if (!onSendToLab) return;
+    if (captured) {
+      const gray = normalizeGrayscaleFromRGBA(captured.rawRgba, captured.width, captured.height);
+      const peaks = lockedPeaks ?? captured.peaks;
+      const centers = peaksToLabCenters(peaks, captured.width, captured.height);
+      stopStream();
+      setAnalyzerOpen(false);
+      onSendToLab({
+        image: {
+          ...gray,
+          name: captured.sourceName,
+          originalWidth: captured.width,
+          originalHeight: captured.height,
+          wasResized: false,
+        },
+        centers,
+        notchSigma,
       });
+      return;
     }
-    downloadZip(entries, 'hasil_kamera_fft2d.zip');
+
+    const video = videoRef.current;
+    if (!video || video.videoWidth < 16 || video.videoHeight < 16) return;
+    const { width, height } = fitEvenDimensions(video.videoWidth, video.videoHeight, MAX_CAPTURE_DIM);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, width, height);
+    const rgba = ctx.getImageData(0, 0, width, height).data;
+    canvas.width = 0;
+    canvas.height = 0;
+
+    const gray = normalizeGrayscaleFromRGBA(rgba, width, height);
+    const peaks = lockedPeaks ?? latestPeaksRef.current;
+    const centers = peaksToLabCenters(peaks, width, height);
+    stopStream();
+    setAnalyzerOpen(false);
+    onSendToLab({
+      image: {
+        ...gray,
+        name: 'frozen_camera.png',
+        originalWidth: width,
+        originalHeight: height,
+        wasResized: false,
+      },
+      centers,
+      notchSigma,
+    });
   };
 
   const streamActive = cameraState === 'ready';
+  const showingVisual = streamActive || captured !== null;
+  const canShareFiles =
+    typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+  const isLocked = lockedPeaks !== null;
+
+  const activePeakCount = captured ? captured.peaks.length : livePeakCount;
+  const stillMatchesPreset = !captured || captured.processedPreset === preset;
+  const moireSuffix =
+    preset === 'anti-moire' && showingVisual && !capturing && stillMatchesPreset
+      ? isLocked
+        ? ` · ${lockedPeaks.length} locked`
+        : activePeakCount > 0
+          ? ` · ${activePeakCount} pattern${activePeakCount === 1 ? '' : 's'}`
+          : ' · 0 patterns'
+      : '';
+
+  const statusText = capturing
+    ? 'WORKING...'
+    : captured
+      ? `PHOTO ${captured.width}x${captured.height}${moireSuffix}`
+      : streamActive
+        ? `LIVE ${perfProfile.resolution}px${liveFps !== null ? ` · ${liveFps.toFixed(0)} fps` : ''}${moireSuffix}`
+        : 'READY';
+
+  const showNoMoireNotice =
+    captured !== null &&
+    captured.processedPreset === 'anti-moire' &&
+    !capturing &&
+    preset === 'anti-moire' &&
+    !isLocked &&
+    captured.peaks.length === 0;
 
   return (
     <section
       id="panel-camera"
       role="tabpanel"
       aria-labelledby="tab-camera"
-      className="section-stack"
+      className="camera-workspace"
     >
-      <div className="workspace-hero">
-        <div>
-          <h2 className="page-heading">Kamera web: deteksi foto asli dan simulasi periodik</h2>
-          <p className="page-lead">
-            Foto asli mencari puncak periodik yang memang ada pada tangkapan kamera (tidak selalu ditemukan puncak layak filter). Mode simulasi menambahkan dua sinusoid terkontrol untuk menguji restorasi serta PSNR/SSIM.
-          </p>
-        </div>
-        <div className="telemetry-pill" aria-live="polite">
-          {captured
-            ? `${captured.width} × ${captured.height} px · ${mode === 'simulation' ? 'Simulasi' : 'Foto asli'}`
-            : cameraState === 'requesting'
-              ? 'Meminta izin kamera...'
-              : streamActive
-                ? 'Kamera aktif'
-                : 'Kamera siaga'}
-        </div>
-      </div>
+      <h2 className="sr-only">Camera Photo Cleaner</h2>
 
-      <div className="workbench-split">
-        <div className="panel section-stack stack-md">
-          <div className="panel-header" style={{ marginBottom: 0 }}>
-            <div>
-              <h3 className="panel-title">Pengaturan kamera</h3>
-              <p className="panel-subtitle">
-                Pilih mode pemrosesan still frame dan lebar notch sebelum atau sesudah mengambil foto.
-              </p>
-            </div>
-            {processing ? (
-              <span className="busy-pill" role="status" aria-live="polite">
-                Memproses frame...
+      {/* Hidden native video decoder element (playsInline + muted required for iOS Safari) */}
+      <video ref={videoRef} playsInline muted className="sr-only" aria-hidden="true" />
+
+      <input
+        ref={uploadInputRef}
+        id={uploadInputId}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        className="sr-only"
+        onChange={handleUploadFile}
+      />
+
+      <div className={`camera-layout${analyzerOpen && isDesktop ? ' has-analyzer' : ''}`}>
+        <div className="camera-primary-col">
+          {/* Camera-first viewport */}
+          <div className="camera-viewport-shell">
+            {/* Minimal top HUD bar over viewfinder */}
+            <div className="camera-top-overlay">
+              <span className="camera-status-pill" role="status" aria-live="polite">
+                {streamActive && !captured ? (
+                  <span className="camera-live-dot" aria-hidden="true" />
+                ) : null}
+                <span>{statusText}</span>
               </span>
-            ) : null}
+
+              <div className="camera-top-actions">
+                {showingVisual ? (
+                  <button
+                    type="button"
+                    className={`camera-scrim-btn${splitEnabled ? ' is-active' : ''}`}
+                    aria-pressed={splitEnabled}
+                    onClick={() => setSplitEnabled((s) => !s)}
+                  >
+                    Split
+                  </button>
+                ) : null}
+                {streamActive && !captured ? (
+                  <button
+                    type="button"
+                    className="camera-scrim-btn"
+                    onClick={handleFlipCamera}
+                    aria-label="Switch front or rear camera"
+                  >
+                    Flip
+                  </button>
+                ) : null}
+                {streamActive ? (
+                  <button
+                    type="button"
+                    className="camera-scrim-btn"
+                    onClick={stopStream}
+                  >
+                    Stop Camera
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
+            {showingVisual ? (
+              <LiveSplitCanvas
+                rawCanvasRef={rawCanvasRef}
+                restoredCanvasRef={restoredCanvasRef}
+                splitEnabled={splitEnabled}
+                width={displayWidth}
+                height={displayHeight}
+                ariaLabel={captured ? 'Cleaned photo preview' : 'Live camera preview'}
+              />
+            ) : (
+              <div className="camera-empty-stage">
+                <p className="camera-empty-title">
+                  {cameraState === 'requesting'
+                    ? 'Waiting for camera...'
+                    : cameraState === 'denied'
+                      ? 'Camera access denied'
+                      : cameraState === 'unavailable'
+                        ? 'Camera not available'
+                        : 'Camera'}
+                </p>
+                <p className="camera-empty-hint">
+                  {cameraState === 'requesting'
+                    ? 'Allow camera access in your browser.'
+                    : 'Start the camera or upload a photo to clean it on this device.'}
+                </p>
+                <div className="camera-empty-actions">
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => uploadInputRef.current?.click()}
+                  >
+                    Upload Photo
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
-          <div className="btn-segmented" role="group" aria-label="Mode pemrosesan kamera">
-            <button
-              type="button"
-              className="btn btn-compact btn-toggle"
-              aria-pressed={mode === 'real'}
-              onClick={() => setMode('real')}
-            >
-              Foto asli (deteksi otomatis)
-            </button>
-            <button
-              type="button"
-              className="btn btn-compact btn-toggle"
-              aria-pressed={mode === 'simulation'}
-              onClick={() => setMode('simulation')}
-            >
-              Simulasi gangguan periodik
-            </button>
+          {cameraError ? (
+            <div className="status-banner status-banner-error" role="alert">
+              <span className="status-prefix">ERROR</span>
+              <span>{cameraError}</span>
+            </div>
+          ) : null}
+
+          {showNoMoireNotice ? (
+            <div className="status-banner status-banner-info" role="status">
+              <span className="status-prefix">NOTE</span>
+              <span>
+                No repeating lines found in this photo. Try Low Light for grain or dark photos, or open Analyzer to adjust sensitivity.
+              </span>
+            </div>
+          ) : null}
+
+          {/* Thumb-zone 1-tap restoration presets */}
+          <div className="camera-preset-bar" role="group" aria-label="Photo clean modes">
+            {PRESET_OPTIONS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="btn btn-compact btn-toggle camera-preset-btn"
+                aria-pressed={preset === item.id}
+                onClick={() => {
+                  setPreset(item.id);
+                  if (item.id !== 'anti-moire') setLockedPeaks(null);
+                }}
+              >
+                {item.label}
+              </button>
+            ))}
           </div>
 
-          <div className="field">
-            <label htmlFor={sigmaId} className="field-label">
-              <span>Lebar notch kamera (sigma)</span>
-              <span className="mono-value">{notchSigma.toFixed(1)}</span>
-            </label>
-            <input
-              id={sigmaId}
-              type="range"
-              min={0.3}
-              max={5.0}
-              step={0.1}
-              value={notchSigma}
-              onChange={(e) => setNotchSigma(Number(e.target.value))}
-              className="range-input"
-            />
-          </div>
+          {/* Primary thumb-zone dock */}
+          {captured ? (
+            <div className="camera-action-dock is-still">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setCaptured(null);
+                  setDiagnostics(null);
+                }}
+              >
+                {streamActive ? 'Live' : 'Clear'}
+              </button>
 
-          <div className="file-dropzone">
-            <label htmlFor={fallbackUploadId} className="file-dropzone-label">
-              Atau unggah foto perangkat (PNG, JPG, WebP, PGM)
-            </label>
-            <input
-              id={fallbackUploadId}
-              type="file"
-              accept=".png,.jpg,.jpeg,.webp,.pgm,image/png,image/jpeg,image/webp"
-              className="file-input"
-              onChange={handleFallbackUpload}
-            />
-            <span className="file-dropzone-hint">
-              {captured
-                ? `Frame aktif: ${captured.name} (${captured.width} × ${captured.height} px)`
-                : 'Belum ada foto ditangkap.'}
-            </span>
-          </div>
-        </div>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={saving || capturing}
+                onClick={() => void handleSavePng(false)}
+              >
+                {saving ? 'Saving...' : 'Save PNG'}
+              </button>
 
-        <div className="panel section-stack stack-md">
-          <div className="panel-header" style={{ marginBottom: 0 }}>
-            <h3 className="panel-title">Pratinjau kamera web</h3>
-            <div className="btn-segmented">
-              {!streamActive ? (
+              {canShareFiles ? (
                 <button
                   type="button"
-                  className="btn btn-primary"
-                  disabled={cameraState === 'requesting'}
-                  onClick={startCamera}
+                  className="btn"
+                  disabled={saving || capturing}
+                  onClick={() => void handleSavePng(true)}
                 >
-                  {cameraState === 'requesting' ? 'Meminta izin...' : 'Aktifkan kamera'}
+                  Share
+                </button>
+              ) : null}
+
+              <button
+                type="button"
+                className="btn btn-toggle"
+                aria-expanded={analyzerOpen}
+                aria-pressed={analyzerOpen}
+                onClick={() => setAnalyzerOpen((o) => !o)}
+              >
+                Analyzer
+              </button>
+            </div>
+          ) : (
+            <div className="camera-action-dock">
+              <button
+                type="button"
+                className="btn btn-toggle"
+                disabled={!streamActive || preset !== 'anti-moire'}
+                aria-pressed={isLocked}
+                onClick={handleToggleLock}
+              >
+                {isLocked ? 'Unlock' : 'Lock Pattern'}
+              </button>
+
+              {streamActive ? (
+                <button
+                  type="button"
+                  className="btn btn-primary camera-capture-btn"
+                  disabled={capturing}
+                  onClick={() => void handleCapture()}
+                >
+                  {capturing ? 'Capturing...' : 'Capture'}
                 </button>
               ) : (
-                <>
-                  <button type="button" className="btn btn-primary" onClick={captureFrame}>
-                    {captured ? 'Ambil ulang' : 'Ambil foto'}
-                  </button>
-                  <button type="button" className="btn" onClick={stopStream}>
-                    Matikan kamera
-                  </button>
-                </>
+                <button
+                  type="button"
+                  className="btn btn-primary camera-capture-btn"
+                  disabled={cameraState === 'requesting'}
+                  onClick={handleStartCamera}
+                >
+                  {cameraState === 'requesting' ? 'Starting...' : 'Start Camera'}
+                </button>
               )}
+
+              <button
+                type="button"
+                className="btn btn-toggle"
+                aria-expanded={analyzerOpen}
+                aria-pressed={analyzerOpen}
+                onClick={() => setAnalyzerOpen((o) => !o)}
+              >
+                Analyzer
+              </button>
             </div>
-          </div>
+          )}
 
-          <div className="canvas-frame" style={{ aspectRatio: '4 / 3' }}>
-            <video
-              ref={videoRef}
-              playsInline
-              muted
-              className="display-canvas"
-              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-              aria-label="Pratinjau kamera web"
-            />
-            {!streamActive ? (
-              <div className="camera-idle-overlay">
-                <p className="camera-idle-title">
-                  {cameraState === 'requesting'
-                    ? 'Menunggu izin akses kamera...'
-                    : cameraState === 'denied'
-                      ? 'Izin kamera tidak diberikan'
-                      : cameraState === 'unavailable'
-                        ? 'Kamera tidak tersedia'
-                        : 'Kamera belum diaktifkan'}
-                </p>
-                <p className="camera-idle-desc">
-                  {cameraState === 'requesting'
-                    ? 'Setujui permintaan izin kamera pada browser Anda.'
-                    : 'Tekan Aktifkan kamera untuk mengambil still frame, atau unggah foto perangkat di sebelah kiri.'}
-                </p>
+          {/* Secondary utility row when reviewing a still */}
+          {captured && onSendToLab ? (
+            <div className="camera-still-footer">
+              <span className="mono-value camera-still-meta">
+                {captured.width}x{captured.height} px · {captured.workerMs.toFixed(1)} ms
+              </span>
+              <div className="camera-still-links">
+                <button
+                  type="button"
+                  className="btn btn-compact"
+                  onClick={() => uploadInputRef.current?.click()}
+                >
+                  Another Photo
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-compact"
+                  onClick={handleFreezeToLab}
+                >
+                  Open in Photo Lab
+                </button>
               </div>
-            ) : null}
-          </div>
+            </div>
+          ) : null}
         </div>
+
+        {/* On-demand Signal Analyzer (hidden by default; bottom sheet on mobile, docked side panel on desktop) */}
+        <SignalAnalyzerDrawer
+          open={analyzerOpen}
+          onClose={() => setAnalyzerOpen(false)}
+          isDesktop={isDesktop}
+          diagnostics={diagnostics}
+          activeW={displayWidth}
+          activeH={displayHeight}
+          workerMs={liveWorkerMs}
+          fps={captured ? null : liveFps}
+          config={{
+            preset,
+            notchType,
+            butterworthOrder,
+            notchSigma,
+            zThresh,
+            wienerGain,
+            toneBoost,
+            lockedPeaks,
+          }}
+          perfProfile={perfProfile}
+          includeSpatialSpectrum={includeSpatialSpectrum}
+          canFreeze={Boolean(onSendToLab) && showingVisual}
+          onChangeNotchType={setNotchType}
+          onChangeButterworthOrder={setButterworthOrder}
+          onChangeNotchSigma={setNotchSigma}
+          onChangeZThresh={setZThresh}
+          onChangeWienerGain={setWienerGain}
+          onChangeToneBoost={setToneBoost}
+          onToggleLock={handleToggleLock}
+          onChangeResolution={(resolution) =>
+            setPerfProfile((prev) => ({ ...prev, resolution }))
+          }
+          onChangeMaxFps={(maxFps) => setPerfProfile((prev) => ({ ...prev, maxFps }))}
+          onToggleSpatialSpectrum={setIncludeSpatialSpectrum}
+          onFreezeToLab={handleFreezeToLab}
+        />
       </div>
-
-      {cameraError ? (
-        <div className="status-banner status-banner-error" role="alert">
-          <span className="status-prefix">GALAT</span>
-          <span>{cameraError}</span>
-        </div>
-      ) : null}
-
-      {processing && !result ? (
-        <div className="panel loading-panel" role="status" aria-live="polite">
-          <span className="busy-pill">Menghitung spektrum FFT 2D dan notch filter pada frame...</span>
-        </div>
-      ) : null}
-
-      {captured && result ? (
-        <div className="panel section-stack stack-lg">
-          <div className="status-banner status-banner-info" role="status">
-            <span className="status-prefix">{result.status === 'no_peak' ? 'INFO' : 'OK'}</span>
-            <span>{result.message}</span>
-          </div>
-
-          <div className="workbench-split">
-            <ComparisonViewer
-              leftLabel={mode === 'simulation' ? 'Foto + sinusoid' : 'Foto asli'}
-              leftData={result.working}
-              rightLabel="Hasil notch filter"
-              rightData={result.restored}
-              width={captured.width}
-              height={captured.height}
-            />
-            <SpectrumCanvas
-              spectrum={result.spectrum}
-              filteredSpectrum={result.filteredSpectrum}
-              width={captured.width}
-              height={captured.height}
-              centers={result.centers}
-              sigma={notchSigma}
-              interactive={false}
-            />
-          </div>
-
-          <div className="image-grid-3">
-            <CanvasFigure title="Citra uji" data={result.working} width={captured.width} height={captured.height} />
-            <CanvasFigure title="Notch mask" data={result.mask} width={captured.width} height={captured.height} />
-            <CanvasFigure title="Hasil notch filter" data={result.restored} width={captured.width} height={captured.height} />
-          </div>
-
-          {result.metrics ? <MetricsTable metrics={result.metrics} /> : null}
-
-          <div className="export-bar">
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={zipping || processing}
-              onClick={async () => {
-                setZipping(true);
-                try {
-                  await handleDownloadCameraZip();
-                } finally {
-                  setZipping(false);
-                }
-              }}
-            >
-              {zipping ? 'Membuat ZIP...' : 'Unduh semua hasil kamera (ZIP)'}
-            </button>
-          </div>
-        </div>
-      ) : null}
     </section>
   );
 }

@@ -115,7 +115,7 @@ export function arrayToPngBytes(
       canvas.width = 0;
       canvas.height = 0;
       if (!blob) {
-        reject(new Error('Gagal membuat berkas PNG.'));
+        reject(new Error('Failed to create PNG file.'));
         return;
       }
       resolve(new Uint8Array(await blob.arrayBuffer()));

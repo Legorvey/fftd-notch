@@ -41,7 +41,7 @@ export const CanvasFigure = memo(function CanvasFigure({
           height={height}
           className="display-canvas"
           role="img"
-          aria-label={`${title} (${width} x ${height} piksel)`}
+          aria-label={`${title} (${width} x ${height} pixels)`}
         />
       </div>
     </figure>

@@ -57,10 +57,10 @@ export function LabIntroShowcase({
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: MOTION_DURATION.hero, ease: MOTION_EASE.reveal }}
         >
-          <p className="intro-eyebrow">LAB RESTORASI CITRA · FFT 2D</p>
-          <h2 className="intro-headline">Pisahkan gangguan. Temukan kembali detail.</h2>
+          <p className="intro-eyebrow">PHOTO LINE REMOVER</p>
+          <h2 className="intro-headline">Remove repeating lines. Keep sharp detail.</h2>
           <p className="intro-lead">
-            Amati pola periodik pada spektrum frekuensi, pilih titik gangguannya, lalu bandingkan hasil pemulihan citra.
+            Upload a photo with repeating lines or grid marks. Pick the bright pattern dots to clean the photo.
           </p>
 
           <div className="intro-actions">
@@ -70,7 +70,7 @@ export function LabIntroShowcase({
               disabled={analyzing}
               onClick={onLoadCameraSample}
             >
-              {analyzing ? 'Memuat contoh...' : 'Coba contoh interaktif'}
+              {analyzing ? 'Loading sample...' : 'Try a sample photo'}
             </button>
             <button
               type="button"
@@ -78,15 +78,15 @@ export function LabIntroShowcase({
               disabled={analyzing}
               onClick={onTriggerUpload}
             >
-              Unggah gambar
+              Upload photo
             </button>
           </div>
 
           <div className="intro-meta-row">
             <button type="button" className="intro-link-btn" onClick={onOpenGuide}>
-              Bagaimana cara kerjanya?
+              How it works
             </button>
-            <span className="intro-trust">Gambar diproses di perangkat Anda.</span>
+            <span className="intro-trust">Your photos stay on this device.</span>
           </div>
         </motion.div>
 
@@ -104,25 +104,25 @@ export function LabIntroShowcase({
             <figure className="intro-frame">
               <img
                 src="/samples/camera_periodic.png"
-                alt="Contoh citra Camera dengan gangguan sinusoid periodik"
+                alt="Sample photo with repeating grid lines"
                 width={512}
                 height={512}
                 fetchPriority="high"
                 className="intro-sample-img"
               />
-              <figcaption className="intro-frame-tag">Contoh: Citra terganggu</figcaption>
+              <figcaption className="intro-frame-tag">Before: Striped photo</figcaption>
             </figure>
 
             <figure className="intro-frame intro-frame-clean">
               <img
                 src="/samples/camera.png"
-                alt="Contoh citra Camera referensi bersih"
+                alt="Clean sample photo"
                 width={512}
                 height={512}
                 className="intro-sample-img"
               />
               <figcaption className="intro-frame-tag intro-frame-tag-accent">
-                Contoh: Referensi bersih
+                After: Clean photo
               </figcaption>
             </figure>
           </div>
@@ -133,8 +133,8 @@ export function LabIntroShowcase({
             aria-hidden="true"
           >
             <div className="intro-diagram-head">
-              <span className="mono-value">Spektrum FFT 2D (konjugat)</span>
-              <span className="mono-value">DC (256, 256)</span>
+              <span className="mono-value">Pattern Map</span>
+              <span className="mono-value">Center</span>
             </div>
             <svg viewBox="0 0 320 112" className="intro-diagram-svg" fill="none">
               <line x1="0" y1="56" x2="320" y2="56" stroke="var(--border-subtle)" strokeDasharray="3 3" />
@@ -157,7 +157,7 @@ export function LabIntroShowcase({
         </motion.div>
       </div>
 
-      <div className="intro-samples-grid" aria-label="Pilih contoh siap pakai">
+      <div className="intro-samples-grid" aria-label="Select a sample photo">
         <button
           type="button"
           className="sample-card"
@@ -172,9 +172,9 @@ export function LabIntroShowcase({
             className="sample-card-thumb"
           />
           <div className="sample-card-body">
-            <span className="sample-card-title">Camera + gangguan periodik</span>
+            <span className="sample-card-title">Striped camera photo</span>
             <span className="sample-card-desc">
-              Contoh terkontrol 512 × 512 dengan referensi bersih untuk menghitung PSNR dan SSIM.
+              Sample photo with repeating grid lines and a clean original to compare quality.
             </span>
           </div>
         </button>
@@ -189,9 +189,9 @@ export function LabIntroShowcase({
             <span className="mono-value">PGM</span>
           </div>
           <div className="sample-card-body">
-            <span className="sample-card-title">Boy Noisy</span>
+            <span className="sample-card-title">Noisy portrait photo</span>
             <span className="sample-card-desc">
-              Contoh PGM tanpa referensi bersih; cocok untuk evaluasi visual dan deteksi pola otomatis.
+              Sample photo with repeating lines. Good for testing automatic line cleanup.
             </span>
           </div>
         </button>

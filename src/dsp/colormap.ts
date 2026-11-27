@@ -117,6 +117,36 @@ export function drawArrayToCanvas(
   ctx.putImageData(imgData, 0, 0);
 }
 
+// Fast 8-bit inferno LUT blit for throttled live Signal Analyzer spectrum previews.
+export function drawUint8InfernoToCanvas(
+  canvas: HTMLCanvasElement,
+  bytes: Uint8Array,
+  width: number,
+  height: number,
+): void {
+  if (width < 1 || height < 1 || bytes.length !== width * height) return;
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  let imgData = canvasImageDataCache.get(canvas);
+  if (!imgData || imgData.width !== width || imgData.height !== height) {
+    imgData = ctx.createImageData(width, height);
+    canvasImageDataCache.set(canvas, imgData);
+  }
+  const out = imgData.data;
+  for (let i = 0; i < bytes.length; i++) {
+    const lutIdx = bytes[i]! * 3;
+    const o = i << 2;
+    out[o] = INFERNO_LUT[lutIdx]!;
+    out[o + 1] = INFERNO_LUT[lutIdx + 1]!;
+    out[o + 2] = INFERNO_LUT[lutIdx + 2]!;
+    out[o + 3] = 255;
+  }
+  ctx.putImageData(imgData, 0, 0);
+}
+
 function sanitizeFilename(name: string, fallback: string): string {
   const cleaned = name.replace(/[/\\?%*:|"<>\u0000-\u001f\u007f]/g, '_').trim();
   return cleaned.slice(0, 120) || fallback;

@@ -37,9 +37,17 @@ function sameOrSymmetric(
   return d1 <= tolerance || d2 <= tolerance;
 }
 
+export interface LabHandoffRequest {
+  id: number;
+  image: LoadedImageResult;
+  centers: Point2D[];
+  notchSigma: number;
+}
+
 interface RestorationLabTabProps {
   isActive?: boolean;
   quickSampleRequest?: { id: number; kind: 'camera_periodic' | 'boy_noisy' } | null;
+  labHandoffRequest?: LabHandoffRequest | null;
   onOpenGuide?: () => void;
   onHasImageChange?: (hasImage: boolean) => void;
   scrollContainerRef?: RefObject<HTMLElement | null>;
@@ -49,6 +57,7 @@ interface RestorationLabTabProps {
 export function RestorationLabTab({
   isActive = true,
   quickSampleRequest = null,
+  labHandoffRequest = null,
   onOpenGuide,
   onHasImageChange,
   scrollContainerRef,
@@ -86,6 +95,7 @@ export function RestorationLabTab({
   const analyzeSeqRef = useRef(0);
   const restoreSeqRef = useRef(0);
   const lastConsumedRequestIdRef = useRef<number | null>(null);
+  const lastConsumedHandoffIdRef = useRef<number | null>(null);
   const corruptedInputRef = useRef<HTMLInputElement | null>(null);
   const referenceInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -125,7 +135,7 @@ export function RestorationLabTab({
       setCandidates(res.candidates);
     } catch (err) {
       if (seq !== analyzeSeqRef.current) return;
-      setErrorMessage(err instanceof Error ? err.message : 'Gagal menghitung spektrum FFT 2D.');
+      setErrorMessage(err instanceof Error ? err.message : 'Could not build the pattern map.');
     } finally {
       if (seq === analyzeSeqRef.current) setAnalyzing(false);
     }
@@ -148,7 +158,7 @@ export function RestorationLabTab({
     } catch (err) {
       if (loadSeq !== sourceSeqRef.current) return;
       setAnalyzing(false);
-      setErrorMessage(err instanceof Error ? err.message : 'Gagal memuat sampel boy_noisy.pgm.');
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to load boy_noisy.pgm.');
     }
   }, [analyzeImage]);
 
@@ -175,7 +185,7 @@ export function RestorationLabTab({
     } catch (err) {
       if (loadSeq !== sourceSeqRef.current) return;
       setAnalyzing(false);
-      setErrorMessage(err instanceof Error ? err.message : 'Gagal memuat sampel gambar bawaan.');
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to load sample image.');
     }
   }, [analyzeImage]);
 
@@ -190,6 +200,22 @@ export function RestorationLabTab({
     }
   }, [quickSampleRequest, handleLoadSample, handleLoadBoyNoisySample]);
 
+  useEffect(() => {
+    if (!labHandoffRequest) return;
+    if (lastConsumedHandoffIdRef.current === labHandoffRequest.id) return;
+    lastConsumedHandoffIdRef.current = labHandoffRequest.id;
+    sourceSeqRef.current++;
+    setErrorMessage(null);
+    setReferenceError(null);
+    setManualError(null);
+    setReference(null);
+    setAutoMode(false);
+    setNotchSigma(labHandoffRequest.notchSigma);
+    if (referenceInputRef.current) referenceInputRef.current.value = '';
+    setCorrupted(labHandoffRequest.image);
+    void analyzeImage(labHandoffRequest.image, labHandoffRequest.centers);
+  }, [labHandoffRequest, analyzeImage]);
+
   const loadCorruptedFile = async (file: File) => {
     const loadSeq = ++sourceSeqRef.current;
     setErrorMessage(null);
@@ -199,7 +225,7 @@ export function RestorationLabTab({
       setCorrupted(loaded);
       if (reference && (reference.width !== loaded.width || reference.height !== loaded.height)) {
         setReferenceError(
-          `Ukuran referensi (${reference.width} x ${reference.height}) berbeda dari gambar input (${loaded.width} x ${loaded.height}). Unggah referensi berukuran sama untuk menghitung PSNR dan SSIM.`,
+          `Clean original size (${reference.width} x ${reference.height}) does not match this photo (${loaded.width} x ${loaded.height}). Upload a clean original of the same size to see quality scores.`,
         );
       } else {
         setReferenceError(null);
@@ -207,7 +233,7 @@ export function RestorationLabTab({
       await analyzeImage(loaded, []);
     } catch (err) {
       if (loadSeq !== sourceSeqRef.current) return;
-      setErrorMessage(err instanceof Error ? err.message : 'Gagal membaca berkas input.');
+      setErrorMessage(err instanceof Error ? err.message : 'Could not open this photo.');
     }
   };
 
@@ -226,11 +252,11 @@ export function RestorationLabTab({
       setReference(loaded);
       if (corrupted && (loaded.width !== corrupted.width || loaded.height !== corrupted.height)) {
         setReferenceError(
-          `Ukuran referensi (${loaded.width} x ${loaded.height}) berbeda dari input (${corrupted.width} x ${corrupted.height}). Samakan ukuran kedua gambar agar PSNR dan SSIM valid.`,
+          `Clean original size (${loaded.width} x ${loaded.height}) does not match this photo (${corrupted.width} x ${corrupted.height}). Match both sizes to see quality scores.`,
         );
       }
     } catch (err) {
-      setReferenceError(err instanceof Error ? err.message : 'Gagal membaca gambar referensi.');
+      setReferenceError(err instanceof Error ? err.message : 'Could not open the clean original photo.');
     }
   };
 
@@ -273,7 +299,7 @@ export function RestorationLabTab({
         setCenters(detected.map((c) => ({ y: c.y, x: c.x })));
       } catch (err) {
         if (!cancelled && !(err instanceof SupersededRequestError)) {
-          setErrorMessage(err instanceof Error ? err.message : 'Gagal menjalankan deteksi otomatis.');
+          setErrorMessage(err instanceof Error ? err.message : 'Auto detection failed.');
         }
       }
     }, 85);
@@ -320,7 +346,7 @@ export function RestorationLabTab({
         setOutput(res);
       } catch (err) {
         if (seq !== restoreSeqRef.current || err instanceof SupersededRequestError) return;
-        setErrorMessage(err instanceof Error ? err.message : 'Gagal menjalankan notch filter.');
+        setErrorMessage(err instanceof Error ? err.message : 'Could not clean this photo.');
       } finally {
         if (seq === restoreSeqRef.current) setRestoring(false);
       }
@@ -389,7 +415,7 @@ export function RestorationLabTab({
     const parsedY = Number.parseInt(manualYText, 10);
     const parsedX = Number.parseInt(manualXText, 10);
     if (!Number.isFinite(parsedY) || !Number.isFinite(parsedX)) {
-      setManualError('Koordinat baris (y) dan kolom (x) harus berupa angka bulat yang valid.');
+      setManualError('Row (y) and column (x) must be whole numbers.');
       return;
     }
     setManualError(null);
@@ -417,13 +443,13 @@ export function RestorationLabTab({
   const handleDownloadMetricsCsv = () => {
     if (!output?.metrics) return;
     downloadCsv(
-      ['Metode', 'PSNR_dB', 'SSIM'],
+      ['Method', 'PSNR_dB', 'SSIM'],
       [
-        ['Tanpa perbaikan', output.metrics.noCorrection.psnrDb, output.metrics.noCorrection.ssim],
+        ['No correction', output.metrics.noCorrection.psnrDb, output.metrics.noCorrection.ssim],
         ['Gaussian blur', output.metrics.gaussianBlur.psnrDb, output.metrics.gaussianBlur.ssim],
         ['Notch filter', output.metrics.notchFilter.psnrDb, output.metrics.notchFilter.ssim],
       ],
-      'metrik_restoration.csv',
+      'restoration_metrics.csv',
     );
   };
 
@@ -431,7 +457,7 @@ export function RestorationLabTab({
     if (!corrupted || !spectrum || !output) return;
     const entries: ZipEntry[] = [
       {
-        name: 'hasil_notch.png',
+        name: 'notch_restored.png',
         data: await arrayToPngBytes(output.restored, corrupted.width, corrupted.height, 'gray'),
       },
       {
@@ -439,7 +465,7 @@ export function RestorationLabTab({
         data: await arrayToPngBytes(output.mask, corrupted.width, corrupted.height, 'gray'),
       },
       {
-        name: 'spektrum_fft.png',
+        name: 'fft_spectrum.png',
         data: await arrayToPngBytes(spectrum, corrupted.width, corrupted.height, 'inferno', true),
       },
       {
@@ -449,18 +475,18 @@ export function RestorationLabTab({
     ];
     if (output.metrics) {
       entries.push({
-        name: 'metrik_restoration.csv',
+        name: 'restoration_metrics.csv',
         data: csvToBytes(
-          ['Metode', 'PSNR_dB', 'SSIM'],
+          ['Method', 'PSNR_dB', 'SSIM'],
           [
-            ['Tanpa perbaikan', output.metrics.noCorrection.psnrDb, output.metrics.noCorrection.ssim],
+            ['No correction', output.metrics.noCorrection.psnrDb, output.metrics.noCorrection.ssim],
             ['Gaussian blur', output.metrics.gaussianBlur.psnrDb, output.metrics.gaussianBlur.ssim],
             ['Notch filter', output.metrics.notchFilter.psnrDb, output.metrics.notchFilter.ssim],
           ],
         ),
       });
     }
-    downloadZip(entries, 'hasil_restoration_fft2d.zip');
+    downloadZip(entries, 'fft2d_restoration_results.zip');
   };
 
   return (
@@ -477,7 +503,7 @@ export function RestorationLabTab({
         type="file"
         accept=".png,.jpg,.jpeg,.webp,.pgm,image/png,image/jpeg,image/webp"
         className="sr-only"
-        aria-label="Pilih gambar terganggu (PNG, JPG, WebP, PGM)"
+        aria-label="Select noisy image (PNG, JPG, WebP, PGM)"
         onChange={handleCorruptedUpload}
       />
       <input
@@ -486,7 +512,7 @@ export function RestorationLabTab({
         type="file"
         accept=".png,.jpg,.jpeg,.webp,.pgm,image/png,image/jpeg,image/webp"
         className="sr-only"
-        aria-label="Pilih referensi bersih opsional (PNG, JPG, WebP, PGM)"
+        aria-label="Select optional clean reference image (PNG, JPG, WebP, PGM)"
         onChange={handleReferenceUpload}
       />
 
@@ -514,27 +540,27 @@ export function RestorationLabTab({
           onDrop={(e) => void handleDropFile(e, 'corrupted')}
         >
           <div className="source-summary-main">
-            <div className="workflow-steps" aria-label="Orientasi alur kerja">
-              <span className="workflow-step is-done">1 Sumber</span>
+            <div className="workflow-steps" aria-label="Steps">
+              <span className="workflow-step is-done">1 Photo</span>
               <span aria-hidden="true">·</span>
               <span className={`workflow-step${centers.length > 0 ? ' is-done' : ' is-current'}`}>
-                2 Spektrum
+                2 Pattern Map
               </span>
               <span aria-hidden="true">·</span>
-              <span className={`workflow-step${output ? ' is-done' : ''}`}>3 Hasil</span>
+              <span className={`workflow-step${output ? ' is-done' : ''}`}>3 Result</span>
             </div>
             <div className="source-summary-meta">
               <strong className="source-filename">{corrupted.name}</strong>
               <span className="mono-value">
-                {corrupted.width} × {corrupted.height} px
+                {corrupted.width} x {corrupted.height} px
                 {corrupted.wasResized
-                  ? ` (dari ${corrupted.originalWidth} × ${corrupted.originalHeight})`
+                  ? ` (from ${corrupted.originalWidth} x ${corrupted.originalHeight})`
                   : ''}
               </span>
               <span className="source-ref-tag">
                 {reference
-                  ? `Referensi: ${reference.name}`
-                  : 'Tanpa referensi bersih'}
+                  ? `Original: ${reference.name}`
+                  : 'No clean original added'}
               </span>
             </div>
           </div>
@@ -542,7 +568,7 @@ export function RestorationLabTab({
           <div className="source-summary-actions">
             {analyzing ? (
               <span className="busy-pill" role="status" aria-live="polite">
-                Menghitung FFT 2D...
+                Building pattern map...
               </span>
             ) : null}
             <button
@@ -551,7 +577,7 @@ export function RestorationLabTab({
               disabled={analyzing}
               onClick={() => corruptedInputRef.current?.click()}
             >
-              Ganti gambar
+              Change photo
             </button>
             <button
               type="button"
@@ -559,7 +585,7 @@ export function RestorationLabTab({
               disabled={analyzing}
               onClick={() => referenceInputRef.current?.click()}
             >
-              {reference ? 'Ganti referensi' : 'Tambah referensi'}
+              {reference ? 'Change original' : 'Add clean original'}
             </button>
             {reference ? (
               <button
@@ -571,7 +597,7 @@ export function RestorationLabTab({
                   if (referenceInputRef.current) referenceInputRef.current.value = '';
                 }}
               >
-                Hapus referensi
+                Remove original
               </button>
             ) : null}
           </div>
@@ -580,21 +606,21 @@ export function RestorationLabTab({
 
       {errorMessage ? (
         <div className="status-banner status-banner-error" role="alert">
-          <span className="status-prefix">GALAT</span>
+          <span className="status-prefix">ERROR</span>
           <span>{errorMessage}</span>
         </div>
       ) : null}
 
       {referenceError ? (
         <div className="status-banner status-banner-warning" role="alert">
-          <span className="status-prefix">PERINGATAN</span>
+          <span className="status-prefix">WARNING</span>
           <span>{referenceError}</span>
         </div>
       ) : null}
 
       {analyzing && !spectrum ? (
         <div className="panel loading-panel" role="status" aria-live="polite">
-          <span className="busy-pill">Menghitung spektrum FFT 2D dan kandidat puncak...</span>
+          <span className="busy-pill">Building pattern map and finding bright dots...</span>
         </div>
       ) : null}
 
@@ -617,9 +643,9 @@ export function RestorationLabTab({
 
             <div className="panel section-stack" style={{ gap: '1.15rem' }}>
               <div>
-                <h3 className="panel-title">Kontrol titik notch dan lebar filter</h3>
+                <h3 className="panel-title">Pick patterns to remove</h3>
                 <p className="panel-subtitle">
-                  Satu titik (baris y, kolom x) otomatis dipasangkan dengan koordinat simetrisnya terhadap pusat DC.
+                  Each dot you click also picks its mirror dot on the opposite side of the center.
                 </p>
               </div>
 
@@ -631,7 +657,7 @@ export function RestorationLabTab({
                   onChange={(e) => setAutoMode(e.target.checked)}
                 />
                 <label htmlFor={autoCheckboxId}>
-                  Deteksi otomatis titik gangguan (jendela Hann + MAD Z-score)
+                  Find repeating lines automatically
                 </label>
               </div>
 
@@ -639,7 +665,7 @@ export function RestorationLabTab({
                 <div className="control-grid">
                   <div className="field">
                     <label htmlFor={zThreshId} className="field-label">
-                      <span>Sensitivitas (ambang z)</span>
+                      <span>Detection limit</span>
                       <span className="mono-value">{zThresh.toFixed(1)}</span>
                     </label>
                     <input
@@ -655,7 +681,7 @@ export function RestorationLabTab({
                   </div>
                   <div className="field">
                     <label htmlFor={maxAutoId} className="field-label">
-                      <span>Maksimum titik otomatis</span>
+                      <span>Max patterns</span>
                       <span className="mono-value">{maxAutoPeaks}</span>
                     </label>
                     <input
@@ -675,7 +701,7 @@ export function RestorationLabTab({
               <form onSubmit={handleAddManualPoint} className="control-grid">
                 <div className="field">
                   <label htmlFor={manualYId} className="field-label">
-                    <span>Baris (y)</span>
+                    <span>Row (y)</span>
                     <span className="mono-value">0..{corrupted.height - 1}</span>
                   </label>
                   <input
@@ -694,7 +720,7 @@ export function RestorationLabTab({
                 </div>
                 <div className="field">
                   <label htmlFor={manualXId} className="field-label">
-                    <span>Kolom (x)</span>
+                    <span>Column (x)</span>
                     <span className="mono-value">0..{corrupted.width - 1}</span>
                   </label>
                   <input
@@ -712,16 +738,16 @@ export function RestorationLabTab({
                   />
                 </div>
                 <button type="submit" className="btn btn-primary">
-                  Tambah titik manual
+                  Add dot
                 </button>
                 <button
                   type="button"
                   className="btn"
                   disabled={centers.length === 0}
                   onClick={() => setCenters((prev) => prev.slice(0, -1))}
-                  title="Hapus titik terakhir yang ditambahkan (Ctrl+Z)"
+                  title="Remove the last added dot (Ctrl+Z)"
                 >
-                  Urungkan terakhir
+                  Undo
                 </button>
                 <button
                   type="button"
@@ -729,7 +755,7 @@ export function RestorationLabTab({
                   disabled={centers.length === 0}
                   onClick={() => setCenters([])}
                 >
-                  Hapus semua ({centers.length})
+                  Clear all ({centers.length})
                 </button>
               </form>
               {manualError ? (
@@ -740,21 +766,21 @@ export function RestorationLabTab({
 
               {hasNearDcCenter ? (
                 <div className="status-banner status-banner-warning" role="status">
-                  <span className="status-prefix">PERINGATAN</span>
+                  <span className="status-prefix">WARNING</span>
                   <span>
-                    Salah satu titik notch berada sangat dekat dengan pusat DC. Menekan komponen DC akan menurunkan kecerahan rata-rata seluruh citra.
+                    One selected dot is too close to the center. Removing the center makes the whole photo dark.
                   </span>
                 </div>
               ) : null}
 
               <div>
                 <div className="field-label" style={{ marginBottom: '0.45rem' }}>
-                  <span>Titik notch aktif</span>
-                  <span className="mono-value">{centers.length} pasang</span>
+                  <span>Selected pattern dots</span>
+                  <span className="mono-value">{centers.length} pairs</span>
                 </div>
                 {centers.length === 0 ? (
                   <p className="panel-subtitle" style={{ marginTop: 0 }}>
-                    Belum ada titik aktif. Klik puncak pada spektrum, tambahkan koordinat manual, atau pilih kandidat di bawah.
+                    No dots selected. Click a bright dot on the pattern map, or pick a suggested dot below.
                   </p>
                 ) : (
                   <div className="chip-list">
@@ -770,7 +796,7 @@ export function RestorationLabTab({
                           transition={MOTION_SPRING.chip}
                           type="button"
                           className="notch-chip notch-chip-active"
-                          aria-label={`Hapus titik notch y=${pt.y}, x=${pt.x}`}
+                          aria-label={`Remove pattern dot y=${pt.y}, x=${pt.x}`}
                           onClick={() =>
                             setCenters((prev) =>
                               prev.filter((item) => item.y !== pt.y || item.x !== pt.x),
@@ -790,15 +816,15 @@ export function RestorationLabTab({
 
               <div>
                 <div className="field-label" style={{ marginBottom: '0.35rem' }}>
-                  <span>Kandidat puncak semi-otomatis</span>
-                  <span className="mono-value">{candidates.length} ditemukan</span>
+                  <span>Suggested pattern dots</span>
+                  <span className="mono-value">{candidates.length} found</span>
                 </div>
                 <p className="panel-subtitle" style={{ marginTop: 0, marginBottom: '0.5rem' }}>
-                  Periksa lokasi kandidat pada spektrum sebelum mengaktifkannya; tidak semua puncak berasal dari gangguan.
+                  Check each dot on the map first. Some bright dots are real photo details.
                 </p>
                 {candidates.length === 0 ? (
                   <p className="panel-subtitle" style={{ marginTop: 0 }}>
-                    Tidak ada kandidat puncak di atas persentil 99.5 di luar radius DC.
+                    No strong pattern dots found away from the center.
                   </p>
                 ) : (
                   <div className="chip-list">
@@ -829,7 +855,7 @@ export function RestorationLabTab({
 
               <div className="field">
                 <label htmlFor={sigmaId} className="field-label">
-                  <span>Lebar notch (sigma)</span>
+                  <span>Cleanup width</span>
                   <span className="mono-value">{notchSigma.toFixed(1)}</span>
                 </label>
                 <input
@@ -846,12 +872,12 @@ export function RestorationLabTab({
 
               <details className="advanced-disclosure">
                 <summary className="advanced-summary">
-                  Pengaturan lanjutan (baseline blur, batas resolusi)
+                  More options (blur compare, max size)
                 </summary>
                 <div className="advanced-body section-stack stack-md">
                   <div className="field">
                     <label htmlFor={blurSigmaId} className="field-label">
-                      <span>Sigma Gaussian blur pembanding</span>
+                      <span>Simple blur strength</span>
                       <span className="mono-value">{blurSigma.toFixed(1)}</span>
                     </label>
                     <input
@@ -873,7 +899,7 @@ export function RestorationLabTab({
                       onChange={(e) => setLimitResolution(e.target.checked)}
                     />
                     <label htmlFor={limitCheckboxId}>
-                      Batasi sisi maksimum unggahan baru hingga {DEFAULT_MAX_DIMENSION} px (batas mutlak 2048 px)
+                      Resize new photos to {DEFAULT_MAX_DIMENSION} px max (faster, hard limit 2048 px)
                     </label>
                   </div>
                 </div>
@@ -883,9 +909,9 @@ export function RestorationLabTab({
 
           {centers.length === 0 ? (
             <div className="status-banner status-banner-warning" role="status">
-              <span className="status-prefix">INFO</span>
+              <span className="status-prefix">TIP</span>
               <span>
-                Pilih minimal satu titik notch pada spektrum, koordinat manual, atau daftar kandidat untuk melihat hasil restorasi.
+                Click at least one bright dot on the pattern map, or turn on automatic detection to clean the photo.
               </span>
             </div>
           ) : null}
@@ -894,25 +920,25 @@ export function RestorationLabTab({
             <div className="panel section-stack" style={{ gap: '1.25rem' }}>
               <div className="panel-header" style={{ marginBottom: 0 }}>
                 <div>
-                  <h3 className="panel-title">Hasil pemulihan dan perbandingan</h3>
+                  <h3 className="panel-title">Cleaned photo</h3>
                   <p className="panel-subtitle">
-                    Bandingkan langsung hasil Gaussian notch filter terhadap input terganggu dan metode pembanding Gaussian blur.
+                    Compare the cleaned photo with the original and a simple blur filter.
                   </p>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
                   {restoring ? (
                     <span className="busy-pill" role="status" aria-live="polite">
-                      Memperbarui IFFT 2D...
+                      Updating photo...
                     </span>
                   ) : null}
-                  <div className="btn-segmented" role="group" aria-label="Mode tampilan hasil">
+                  <div className="btn-segmented" role="group" aria-label="Result view">
                     <button
                       type="button"
                       className="btn btn-compact btn-toggle"
                       aria-pressed={displayMode === 'split'}
                       onClick={() => setDisplayMode('split')}
                     >
-                      Pemisah geser
+                      Split view
                     </button>
                     <button
                       type="button"
@@ -920,7 +946,7 @@ export function RestorationLabTab({
                       aria-pressed={displayMode === 'grid'}
                       onClick={() => setDisplayMode('grid')}
                     >
-                      Grid 4 panel
+                      4-image grid
                     </button>
                   </div>
                 </div>
@@ -928,14 +954,14 @@ export function RestorationLabTab({
 
               {displayMode === 'split' ? (
                 <div className="section-stack" style={{ gap: '0.75rem' }}>
-                  <div className="btn-segmented" role="group" aria-label="Citra pembanding sisi kiri">
+                  <div className="btn-segmented" role="group" aria-label="Left comparison image">
                     <button
                       type="button"
                       className="btn btn-compact btn-toggle"
                       aria-pressed={compareBaseline === 'noisy'}
                       onClick={() => setCompareBaseline('noisy')}
                     >
-                      Kiri: Input terganggu
+                      Left: Original photo
                     </button>
                     <button
                       type="button"
@@ -943,14 +969,14 @@ export function RestorationLabTab({
                       aria-pressed={compareBaseline === 'blurred'}
                       onClick={() => setCompareBaseline('blurred')}
                     >
-                      Kiri: Gaussian blur
+                      Left: Simple blur
                     </button>
                   </div>
                   <div style={{ maxWidth: '680px', width: '100%' }}>
                     <ComparisonViewer
-                      leftLabel={compareBaseline === 'noisy' ? 'Input terganggu' : 'Gaussian blur'}
+                      leftLabel={compareBaseline === 'noisy' ? 'Original photo' : 'Simple blur'}
                       leftData={compareBaseline === 'noisy' ? corrupted.data : output.blurred}
-                      rightLabel="Hasil notch filter"
+                      rightLabel="Cleaned photo"
                       rightData={output.restored}
                       width={corrupted.width}
                       height={corrupted.height}
@@ -960,27 +986,27 @@ export function RestorationLabTab({
               ) : (
                 <div className="image-grid-2">
                   <CanvasFigure
-                    title="Input terganggu"
+                    title="Original photo"
                     data={corrupted.data}
                     width={corrupted.width}
                     height={corrupted.height}
                   />
                   <CanvasFigure
-                    title="Gaussian blur"
-                    note={`sigma=${blurSigma.toFixed(1)}`}
+                    title="Simple blur"
+                    note={`width=${blurSigma.toFixed(1)}`}
                     data={output.blurred}
                     width={corrupted.width}
                     height={corrupted.height}
                   />
                   <CanvasFigure
-                    title="Notch mask"
-                    note={`${centers.length} pasang, sigma=${notchSigma.toFixed(1)}`}
+                    title="Filter mask"
+                    note={`${centers.length} pairs, width=${notchSigma.toFixed(1)}`}
                     data={output.mask}
                     width={corrupted.width}
                     height={corrupted.height}
                   />
                   <CanvasFigure
-                    title="Hasil notch filter"
+                    title="Cleaned photo"
                     data={output.restored}
                     width={corrupted.width}
                     height={corrupted.height}
@@ -990,21 +1016,21 @@ export function RestorationLabTab({
 
               <div>
                 <h3 className="panel-title" style={{ marginBottom: '0.6rem' }}>
-                  Metrik kualitas citra
+                  Quality scores
                 </h3>
                 {output.metrics ? (
                   <MetricsTable metrics={output.metrics} />
                 ) : (
                   <div className="status-banner status-banner-info">
-                    <span className="status-prefix">INFO</span>
+                    <span className="status-prefix">NOTE</span>
                     <span>
-                      PSNR dan SSIM belum ditampilkan karena gambar referensi bersih berukuran sama belum diunggah.
+                      Add a clean original photo of the same size above to measure quality scores.
                     </span>
                   </div>
                 )}
               </div>
 
-              <div className="export-bar" aria-label="Unduh hasil restorasi">
+              <div className="export-bar" aria-label="Save results">
                 <button
                   type="button"
                   className="btn btn-primary"
@@ -1013,12 +1039,12 @@ export function RestorationLabTab({
                       output.restored,
                       corrupted.width,
                       corrupted.height,
-                      'hasil_notch.png',
+                      'cleaned_photo.png',
                       'gray',
                     )
                   }
                 >
-                  Unduh hasil notch (PNG)
+                  Save Cleaned (PNG)
                 </button>
                 <button
                   type="button"
@@ -1028,12 +1054,12 @@ export function RestorationLabTab({
                       output.mask,
                       corrupted.width,
                       corrupted.height,
-                      'notch_mask.png',
+                      'filter_mask.png',
                       'gray',
                     )
                   }
                 >
-                  Unduh mask (PNG)
+                  Save Mask (PNG)
                 </button>
                 <button
                   type="button"
@@ -1043,13 +1069,13 @@ export function RestorationLabTab({
                       spectrum,
                       corrupted.width,
                       corrupted.height,
-                      'spektrum_fft.png',
+                      'pattern_map.png',
                       'inferno',
                       true,
                     )
                   }
                 >
-                  Unduh spektrum (PNG)
+                  Save Pattern Map (PNG)
                 </button>
                 <button
                   type="button"
@@ -1059,12 +1085,12 @@ export function RestorationLabTab({
                       output.blurred,
                       corrupted.width,
                       corrupted.height,
-                      'gaussian_blur.png',
+                      'simple_blur.png',
                       'gray',
                     )
                   }
                 >
-                  Unduh Gaussian blur (PNG)
+                  Save Blur (PNG)
                 </button>
                 <button
                   type="button"
@@ -1072,7 +1098,7 @@ export function RestorationLabTab({
                   disabled={!output.metrics || restoring}
                   onClick={handleDownloadMetricsCsv}
                 >
-                  Unduh CSV metrik
+                  Save Scores (CSV)
                 </button>
                 <button
                   type="button"
@@ -1087,7 +1113,7 @@ export function RestorationLabTab({
                     }
                   }}
                 >
-                  {zipping ? 'Membuat ZIP...' : 'Unduh semua (ZIP)'}
+                  {zipping ? 'Creating ZIP...' : 'Save All (ZIP)'}
                 </button>
               </div>
             </div>

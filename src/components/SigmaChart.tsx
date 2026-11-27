@@ -72,11 +72,11 @@ export function SigmaChart({ sweep, activeSigma, onSelectSigma }: SigmaChartProp
     <div className="figure-card">
       <div className="panel-header" style={{ marginBottom: '0.25rem' }}>
         <div>
-          <h3 className="panel-title">Bagaimana lebar notch (sigma) memengaruhi PSNR dan SSIM?</h3>
+          <h3 className="panel-title">How cleanup width affects photo quality</h3>
           <p className="panel-subtitle">
-            Sigma optimal pada kurva ini: <span className="mono-value">{bestPoint.sigma.toFixed(1)}</span>{' '}
+            Best width on this graph: <span className="mono-value">{bestPoint.sigma.toFixed(1)}</span>{' '}
             (PSNR <span className="mono-value">{formatPsnr(bestPoint.psnrDb)}</span>, SSIM{' '}
-            <span className="mono-value">{formatSsim(bestPoint.ssim)}</span>). Pilih titik sigma di bawah untuk menerapkan nilainya.
+            <span className="mono-value">{formatSsim(bestPoint.ssim)}</span>). Pick a width below to test it.
           </p>
         </div>
       </div>
@@ -86,7 +86,7 @@ export function SigmaChart({ sweep, activeSigma, onSelectSigma }: SigmaChartProp
           viewBox={`0 0 ${svgWidth} ${svgHeight}`}
           className="chart-svg"
           role="img"
-          aria-label="Grafik sensitivitas PSNR dan SSIM terhadap lebar notch sigma"
+          aria-label="Photo quality chart by cleanup width"
         >
           {yTicks.map((t) => {
             const y = padTop + (1 - t) * plotH;
@@ -155,7 +155,7 @@ export function SigmaChart({ sweep, activeSigma, onSelectSigma }: SigmaChartProp
             fontSize="12"
             fontFamily="var(--font-sans)"
           >
-            Lebar notch (sigma)
+            Cleanup width
           </text>
 
           {sweep.map((pt) => {
@@ -268,7 +268,7 @@ export function SigmaChart({ sweep, activeSigma, onSelectSigma }: SigmaChartProp
       <div className="legend-row" style={{ marginTop: 0 }}>
         <span className="legend-item">
           <span className="legend-swatch" style={{ background: 'var(--accent-text)', height: '3px' }} aria-hidden="true" />
-          Garis utuh + bulat: PSNR (dB)
+          Solid line + circle: Clarity (PSNR)
         </span>
         <span className="legend-item">
           <span
@@ -276,16 +276,16 @@ export function SigmaChart({ sweep, activeSigma, onSelectSigma }: SigmaChartProp
             style={{ borderTop: '2px dashed var(--status-success)', height: '2px' }}
             aria-hidden="true"
           />
-          Garis putus + kotak: SSIM
+          Dashed line + square: Detail (SSIM)
         </span>
         <span className="mono-value" style={{ marginLeft: 'auto', color: 'var(--text-primary)' }}>
-          Titik dipilih: sigma={inspected.sigma.toFixed(1)} | PSNR {formatPsnr(inspected.psnrDb)} | SSIM{' '}
+          Selected: width={inspected.sigma.toFixed(1)} | PSNR {formatPsnr(inspected.psnrDb)} | SSIM{' '}
           {formatSsim(inspected.ssim)}
         </span>
       </div>
 
       {onSelectSigma ? (
-        <div className="chip-list" aria-label="Pilih titik sigma dari kurva">
+        <div className="chip-list" aria-label="Pick a cleanup width">
           {sweep.map((pt, idx) => {
             const isSelected = Math.abs(pt.sigma - activeSigma) < 0.05;
             return (
@@ -303,7 +303,7 @@ export function SigmaChart({ sweep, activeSigma, onSelectSigma }: SigmaChartProp
                   onSelectSigma(pt.sigma);
                 }}
               >
-                <span className="mono-value">sigma {pt.sigma.toFixed(1)}</span>
+                <span className="mono-value">width {pt.sigma.toFixed(1)}</span>
               </button>
             );
           })}

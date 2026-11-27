@@ -19,7 +19,7 @@ const WORKER_TIMEOUT_MS = 30_000;
 
 export class SupersededRequestError extends Error {
   constructor() {
-    super('Permintaan digantikan oleh pembaruan terbaru.');
+    super('Request superseded by a newer update.');
     this.name = 'SupersededRequestError';
   }
 }
@@ -71,11 +71,11 @@ class DspClient {
       };
 
       this.worker.onerror = (event) => {
-        this.failAllPending(new Error(event.message || 'Worker DSP mengalami gangguan.'));
+        this.failAllPending(new Error(event.message || 'DSP worker encountered an error.'));
       };
 
       this.worker.onmessageerror = () => {
-        this.failAllPending(new Error('Gagal membaca respons data dari worker DSP.'));
+        this.failAllPending(new Error('Failed to read response from DSP worker.'));
       };
     }
     return this.worker;
@@ -96,7 +96,7 @@ class DspClient {
     return new Promise<WorkerResponse>((resolve, reject) => {
       const timerId = window.setTimeout(() => {
         if (!this.pending.has(req.id)) return;
-        this.failAllPending(new Error('Pemrosesan DSP melebihi batas waktu 30 detik.'));
+        this.failAllPending(new Error('DSP processing timed out after 30 seconds.'));
       }, WORKER_TIMEOUT_MS);
 
       this.pending.set(req.id, { resolve, reject, timerId });
@@ -105,7 +105,7 @@ class DspClient {
       } catch {
         window.clearTimeout(timerId);
         this.pending.delete(req.id);
-        reject(new Error('Gagal mengirim data citra ke worker DSP.'));
+        reject(new Error('Failed to send image data to DSP worker.'));
       }
     });
   }
@@ -149,7 +149,7 @@ class DspClient {
       maxPeaks,
     });
     if (res.type !== 'analyzeLabImageResult') {
-      throw new Error('Respons worker tidak sesuai untuk analisis spektrum.');
+      throw new Error('Unexpected worker response for spectrum analysis.');
     }
     return { spectrum: res.spectrum, candidates: res.candidates };
   }
@@ -180,7 +180,7 @@ class DspClient {
       ...params,
     });
     if (res.type !== 'restoreLabResult') {
-      throw new Error('Respons worker tidak sesuai untuk restorasi notch.');
+      throw new Error('Unexpected worker response for notch restoration.');
     }
     return {
       restored: res.restored,
@@ -220,7 +220,7 @@ class DspClient {
       ...params,
     });
     if (res.type !== 'runExperimentResult') {
-      throw new Error('Respons worker tidak sesuai untuk eksperimen sintetis.');
+      throw new Error('Unexpected worker response for sinusoid experiment.');
     }
     return {
       noisy: res.noisy,
@@ -253,7 +253,7 @@ class DspClient {
       maxPeaks,
     });
     if (res.type !== 'autoDetectLabResult') {
-      throw new Error('Respons worker tidak sesuai untuk deteksi otomatis.');
+      throw new Error('Unexpected worker response for auto detection.');
     }
     return res.candidates;
   }
@@ -272,7 +272,7 @@ class DspClient {
       ...params,
     });
     if (res.type !== 'processCameraFrameResult') {
-      throw new Error('Respons worker tidak sesuai untuk pemrosesan kamera.');
+      throw new Error('Unexpected worker response for camera processing.');
     }
     return {
       status: res.status,

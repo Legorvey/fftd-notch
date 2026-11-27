@@ -1,11 +1,11 @@
 export function formatPsnr(value: number): string {
-  if (Number.isNaN(value)) return 'Tidak tersedia';
-  if (!Number.isFinite(value)) return value > 0 ? 'Tak hingga' : '-Tak hingga';
+  if (Number.isNaN(value)) return 'Not available';
+  if (!Number.isFinite(value)) return value > 0 ? 'Infinity' : '-Infinity';
   return `${value.toFixed(2)} dB`;
 }
 
 export function formatSsim(value: number, digits = 4): string {
-  if (!Number.isFinite(value)) return 'Tidak tersedia';
+  if (!Number.isFinite(value)) return 'Not available';
   return value.toFixed(digits);
 }
 
@@ -16,20 +16,20 @@ export function formatDelta(
   digits: number,
 ): { text: string; className: string } {
   if (Number.isNaN(value) || Number.isNaN(baseline)) {
-    return { text: 'Tidak tersedia', className: '' };
+    return { text: 'Not available', className: '' };
   }
   if (!Number.isFinite(value) && !Number.isFinite(baseline)) {
     return { text: '0', className: '' };
   }
   if (!Number.isFinite(value)) {
     return value > 0
-      ? { text: `+Tak hingga`, className: 'metric-delta-pos' }
-      : { text: `-Tak hingga`, className: 'metric-delta-neg' };
+      ? { text: `+Infinity`, className: 'metric-delta-pos' }
+      : { text: `-Infinity`, className: 'metric-delta-neg' };
   }
   if (!Number.isFinite(baseline)) {
     return baseline > 0
-      ? { text: `-Tak hingga`, className: 'metric-delta-neg' }
-      : { text: `+Tak hingga`, className: 'metric-delta-pos' };
+      ? { text: `-Infinity`, className: 'metric-delta-neg' }
+      : { text: `+Infinity`, className: 'metric-delta-pos' };
   }
 
   const rawDelta = value - baseline;

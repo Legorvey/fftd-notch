@@ -28,10 +28,10 @@ interface NavItem {
 }
 
 const NAV_ITEMS: ReadonlyArray<NavItem> = [
-  { id: 'lab', label: 'Restoration Lab', shortLabel: 'Lab', keywords: 'fft notch restorasi unggah pgm' },
-  { id: 'camera', label: 'Kamera Web', shortLabel: 'Kamera', keywords: 'webcam foto simulasi' },
-  { id: 'experiment', label: 'Eksperimen Sinusoid', shortLabel: 'Sinusoid', keywords: 'sinusoid sigma psnr ssim' },
-  { id: 'guide', label: 'Petunjuk & Teori', shortLabel: 'Petunjuk', keywords: 'teori rumus bantuan panduan' },
+  { id: 'lab', label: 'Photo Lab', shortLabel: 'Lab', keywords: 'photo lab lines stripes clean upload editor' },
+  { id: 'camera', label: 'Camera', shortLabel: 'Camera', keywords: 'camera live photo low light grain lines dots' },
+  { id: 'experiment', label: 'Pattern Test', shortLabel: 'Test', keywords: 'pattern test stripes lines sinusoid compare' },
+  { id: 'guide', label: 'Help', shortLabel: 'Help', keywords: 'help guide how to instructions' },
 ];
 
 function NavIcon({ id }: { id: ActiveTab }) {
@@ -150,23 +150,14 @@ function SidebarContent({
   return (
     <>
       <div className="sidebar-header">
-        <div className="sidebar-brand">
-          <div className="brand-mark" aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 20 20" fill="none">
-              <circle cx="10" cy="10" r="7.5" stroke="currentColor" strokeWidth="1.5" />
-              <line x1="10" y1="1.5" x2="10" y2="18.5" stroke="currentColor" strokeWidth="1.2" />
-              <line x1="1.5" y1="10" x2="18.5" y2="10" stroke="currentColor" strokeWidth="1.2" />
-              <circle cx="6" cy="6" r="1.5" fill="currentColor" />
-              <circle cx="14" cy="14" r="1.5" fill="currentColor" />
-            </svg>
-          </div>
-          {!isCompact ? (
+        {!isCompact ? (
+          <div className="sidebar-brand">
             <div className="sidebar-brand-text">
-              <span className="sidebar-brand-title">FFTD Notch</span>
-              <span className="sidebar-brand-meta">Image Restoration Lab</span>
+              <span className="sidebar-brand-title">Photo Cleaner</span>
+              <span className="sidebar-brand-meta">Fix grain, lines, and dots</span>
             </div>
-          ) : null}
-        </div>
+          </div>
+        ) : null}
 
         {!isDrawer ? (
           <button
@@ -174,8 +165,8 @@ function SidebarContent({
             className="sidebar-collapse-btn desktop-only-btn"
             onClick={onToggleCollapse}
             aria-expanded={!collapsed}
-            aria-label={collapsed ? 'Luaskan panel navigasi' : 'Ciutkan panel navigasi'}
-            title={collapsed ? 'Luaskan sidebar' : 'Ciutkan sidebar'}
+            aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
+            title={collapsed ? 'Expand navigation' : 'Collapse navigation'}
           >
             <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
               {collapsed ? (
@@ -190,7 +181,7 @@ function SidebarContent({
             <button
               type="button"
               className="sidebar-collapse-btn"
-              aria-label="Tutup menu navigasi"
+              aria-label="Close navigation menu"
             >
               <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
                 <path d="M5 5l10 10M15 5L5 15" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
@@ -203,7 +194,7 @@ function SidebarContent({
       {!isCompact ? (
         <div className="sidebar-search-wrap">
           <label htmlFor={searchId} className="sr-only">
-            Cari menu atau alat
+            Search menu
           </label>
           <input
             ref={searchInputRef}
@@ -217,7 +208,7 @@ function SidebarContent({
                 (e.currentTarget as HTMLInputElement).blur();
               }
             }}
-            placeholder="Cari menu..."
+            placeholder="Search menu..."
             className="sidebar-search-input"
           />
           <kbd className="sidebar-kbd" aria-hidden="true">
@@ -228,16 +219,16 @@ function SidebarContent({
 
       <div className="sidebar-scroll">
         <div className="sidebar-group">
-          {!isCompact ? <div className="sidebar-group-label">Ruang Kerja</div> : null}
-          <nav aria-label={isDrawer ? 'Menu navigasi mobile' : 'Menu utama laboratorium'}>
+          {!isCompact ? <div className="sidebar-group-label">Tools</div> : null}
+          <nav aria-label={isDrawer ? 'Mobile navigation' : 'Primary navigation'}>
             <div
               className="sidebar-nav-list"
               role="tablist"
               aria-orientation="vertical"
-              aria-label="Pilihan tampilan lab"
+              aria-label="Workspace views"
             >
               {visibleNavItems.length === 0 ? (
-                <p className="sidebar-empty-hint">Tidak ada menu yang cocok.</p>
+                <p className="sidebar-empty-hint">No matching items.</p>
               ) : (
                 visibleNavItems.map((item, index) => {
                   const isActive = activeTab === item.id;
@@ -285,65 +276,45 @@ function SidebarContent({
         </div>
 
         {!isCompact ? (
-          <>
-            <div className="sidebar-group">
-              <div className="sidebar-group-label">Sampel Cepat</div>
-              <div className="sidebar-nav-list">
-                <button
-                  type="button"
-                  className="sidebar-nav-item"
-                  onClick={() => {
-                    onQuickSample('camera_periodic');
-                    if (isDrawer) onCloseMobile();
-                  }}
-                >
-                  <span className="sidebar-nav-icon" aria-hidden="true">
-                    <svg width="16" height="16" viewBox="0 0 20 20" fill="none">
-                      <rect x="3" y="3" width="14" height="14" rx="2" stroke="currentColor" strokeWidth="1.5" />
-                      <path d="M6 13l3-3 2.5 2.5L14 10l2 3H6z" fill="currentColor" />
-                    </svg>
-                  </span>
-                  <span className="sidebar-nav-label">Camera + Sinusoid</span>
-                </button>
-                <button
-                  type="button"
-                  className="sidebar-nav-item"
-                  onClick={() => {
-                    onQuickSample('boy_noisy');
-                    if (isDrawer) onCloseMobile();
-                  }}
-                >
-                  <span className="sidebar-nav-icon" aria-hidden="true">
-                    <svg width="16" height="16" viewBox="0 0 20 20" fill="none">
-                      <rect x="3" y="3" width="14" height="14" rx="2" stroke="currentColor" strokeWidth="1.5" />
-                      <line x1="5" y1="7" x2="15" y2="7" stroke="currentColor" strokeWidth="1.2" />
-                      <line x1="5" y1="10" x2="15" y2="10" stroke="currentColor" strokeWidth="1.2" />
-                      <line x1="5" y1="13" x2="15" y2="13" stroke="currentColor" strokeWidth="1.2" />
-                    </svg>
-                  </span>
-                  <span className="sidebar-nav-label">Boy Noisy (.pgm)</span>
-                </button>
-              </div>
+          <div className="sidebar-group">
+            <div className="sidebar-group-label">Sample Photos</div>
+            <div className="sidebar-nav-list">
+              <button
+                type="button"
+                className="sidebar-nav-item"
+                onClick={() => {
+                  onQuickSample('camera_periodic');
+                  if (isDrawer) onCloseMobile();
+                }}
+              >
+                <span className="sidebar-nav-icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 20 20" fill="none">
+                    <rect x="3" y="3" width="14" height="14" rx="2" stroke="currentColor" strokeWidth="1.5" />
+                    <path d="M6 13l3-3 2.5 2.5L14 10l2 3H6z" fill="currentColor" />
+                  </svg>
+                </span>
+                <span className="sidebar-nav-label">Striped Photo</span>
+              </button>
+              <button
+                type="button"
+                className="sidebar-nav-item"
+                onClick={() => {
+                  onQuickSample('boy_noisy');
+                  if (isDrawer) onCloseMobile();
+                }}
+              >
+                <span className="sidebar-nav-icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 20 20" fill="none">
+                    <rect x="3" y="3" width="14" height="14" rx="2" stroke="currentColor" strokeWidth="1.5" />
+                    <line x1="5" y1="7" x2="15" y2="7" stroke="currentColor" strokeWidth="1.2" />
+                    <line x1="5" y1="10" x2="15" y2="10" stroke="currentColor" strokeWidth="1.2" />
+                    <line x1="5" y1="13" x2="15" y2="13" stroke="currentColor" strokeWidth="1.2" />
+                  </svg>
+                </span>
+                <span className="sidebar-nav-label">Noisy Portrait</span>
+              </button>
             </div>
-
-            <div className="sidebar-group">
-              <div className="sidebar-group-label">Spesifikasi Mesin</div>
-              <div className="sidebar-spec-card">
-                <div className="sidebar-spec-row">
-                  <span>Transformasi</span>
-                  <span className="mono-value">Float64 FFT</span>
-                </div>
-                <div className="sidebar-spec-row">
-                  <span>Eksekusi</span>
-                  <span className="mono-value">Web Worker</span>
-                </div>
-                <div className="sidebar-spec-row">
-                  <span>Privasi</span>
-                  <span className="mono-value">100% Lokal</span>
-                </div>
-              </div>
-            </div>
-          </>
+          </div>
         ) : null}
       </div>
 
@@ -353,8 +324,8 @@ function SidebarContent({
           className="sidebar-nav-item"
           onClick={onToggleTheme}
           aria-pressed={theme === 'light'}
-          aria-label={theme === 'dark' ? 'Aktifkan mode terang' : 'Aktifkan mode gelap'}
-          title={isCompact ? (theme === 'dark' ? 'Mode Terang' : 'Mode Gelap') : undefined}
+          aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          title={isCompact ? (theme === 'dark' ? 'Light Mode' : 'Dark Mode') : undefined}
         >
           <span className="sidebar-nav-icon" aria-hidden="true">
             <svg width="17" height="17" viewBox="0 0 20 20" fill="none">
@@ -380,12 +351,10 @@ function SidebarContent({
           </span>
           {!isCompact ? (
             <span className="sidebar-nav-label">
-              {theme === 'dark' ? 'Mode Terang' : 'Mode Gelap'}
+              {theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
             </span>
           ) : null}
         </button>
-
-        {!isCompact ? <div className="sidebar-credit">PSD Kelompok H · Unpad</div> : null}
       </div>
     </>
   );
@@ -432,7 +401,7 @@ export function Sidebar({
       <aside
         id="app-sidebar"
         className={`app-sidebar app-sidebar-desktop${collapsed ? ' is-collapsed' : ''}`}
-        aria-label="Navigasi ruang kerja"
+        aria-label="Workspace navigation"
       >
         <SidebarContent
           activeTab={activeTab}
@@ -467,9 +436,9 @@ export function Sidebar({
               mobileTriggerRef.current?.focus();
             }}
           >
-            <Dialog.Title className="sr-only">Navigasi ruang kerja FFTD Notch</Dialog.Title>
+            <Dialog.Title className="sr-only">Photo Cleaner navigation</Dialog.Title>
             <Dialog.Description className="sr-only">
-              Pilih tab laboratorium, sampel cepat, atau ubah tema tampilan.
+              Pick a tool, open a sample photo, or switch between dark and light mode.
             </Dialog.Description>
             <SidebarContent
               activeTab={activeTab}

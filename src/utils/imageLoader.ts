@@ -20,7 +20,7 @@ function sanitizeDisplayName(name: string): string {
   const cleaned = name
     .replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '')
     .trim();
-  return cleaned.slice(0, 120) || 'gambar';
+  return cleaned.slice(0, 120) || 'image';
 }
 
 // Parse Netpbm PGM header (P2 ASCII or P5 binary) and return dimensions + pixel data offset.
@@ -49,11 +49,11 @@ function parsePgmHeader(bytes: Uint8Array): {
   }
 
   if (tokens.length < 4) {
-    throw new Error('Header berkas PGM tidak lengkap.');
+    throw new Error('PGM file header is incomplete.');
   }
   const magic = tokens[0];
   if (magic !== 'P2' && magic !== 'P5') {
-    throw new Error('Hanya format PGM P2 atau P5 yang didukung.');
+    throw new Error('Only PGM P2 or P5 formats are supported.');
   }
   const width = Number.parseInt(tokens[1]!, 10);
   const height = Number.parseInt(tokens[2]!, 10);
@@ -67,7 +67,7 @@ function parsePgmHeader(bytes: Uint8Array): {
     maxVal < 1 ||
     maxVal > 65535
   ) {
-    throw new Error('Dimensi atau maxval pada berkas PGM tidak valid.');
+    throw new Error('Invalid dimensions or maxval in PGM file.');
   }
   if (pos < bytes.length && isWs(bytes[pos]!)) pos++;
   return { magic, width, height, maxVal, dataOffset: pos };
@@ -80,14 +80,14 @@ function decodePgmBytes(
 ): LoadedImageResult {
   const { magic, width, height, maxVal, dataOffset } = parsePgmHeader(bytes);
   if (width < 4 || height < 4) {
-    throw new Error('Ukuran gambar terlalu kecil (minimal 4 x 4 piksel).');
+    throw new Error('Image is too small (minimum 4 x 4 pixels).');
   }
   if (
     width > MAX_DECODE_DIMENSION ||
     height > MAX_DECODE_DIMENSION ||
     width * height > MAX_DECODE_PIXELS
   ) {
-    throw new Error(`Dimensi gambar (${width} x ${height} px) melebihi batas aman pemrosesan.`);
+    throw new Error(`Image size (${width} x ${height} px) exceeds the safe processing limit.`);
   }
 
   const total = width * height;
@@ -97,14 +97,14 @@ function decodePgmBytes(
   if (magic === 'P5') {
     if (maxVal < 256) {
       if (dataOffset + total > bytes.length) {
-        throw new Error('Data piksel PGM P5 terpotong.');
+        throw new Error('PGM P5 pixel data is truncated.');
       }
       for (let i = 0; i < total; i++) {
         raw[i] = bytes[dataOffset + i]! * invMax;
       }
     } else {
       if (dataOffset + total * 2 > bytes.length) {
-        throw new Error('Data piksel PGM P5 16-bit terpotong.');
+        throw new Error('16-bit PGM P5 pixel data is truncated.');
       }
       for (let i = 0; i < total; i++) {
         const hi = bytes[dataOffset + i * 2]!;
@@ -116,7 +116,7 @@ function decodePgmBytes(
     const ascii = new TextDecoder().decode(bytes.subarray(dataOffset));
     const parts = ascii.trim().split(/\s+/);
     if (parts.length < total) {
-      throw new Error('Data piksel PGM P2 terpotong.');
+      throw new Error('PGM P2 pixel data is truncated.');
     }
     for (let i = 0; i < total; i++) {
       const val = Number.parseInt(parts[i]!, 10);
@@ -222,7 +222,7 @@ export function inspectImageHeader(bytes: Uint8Array): {
       }
       off += segLen;
     }
-    throw new Error('Header dimensi JPEG tidak valid atau terpotong.');
+    throw new Error('JPEG header is invalid or truncated.');
   }
 
   if (
@@ -278,7 +278,7 @@ function decodeImageElement(src: string): Promise<HTMLImageElement> {
     img.crossOrigin = 'anonymous';
     img.onload = () => resolve(img);
     img.onerror = () =>
-      reject(new Error('Gagal membaca berkas gambar. Pastikan format PNG, JPG, WebP, atau PGM valid.'));
+      reject(new Error('Failed to decode image file. Use a valid PNG, JPG, WebP, or PGM file.'));
     img.src = src;
   });
 }
@@ -291,7 +291,7 @@ export function rasterizeCanvasSource(
   maxDimension: number | null,
 ): LoadedImageResult {
   if (originalWidth < 4 || originalHeight < 4) {
-    throw new Error('Ukuran gambar terlalu kecil (minimal 4 x 4 piksel).');
+    throw new Error('Image is too small (minimum 4 x 4 pixels).');
   }
   if (
     originalWidth > MAX_DECODE_DIMENSION ||
@@ -299,7 +299,7 @@ export function rasterizeCanvasSource(
     originalWidth * originalHeight > MAX_DECODE_PIXELS
   ) {
     throw new Error(
-      `Dimensi gambar (${originalWidth} x ${originalHeight} px) melebihi batas aman pemrosesan browser.`,
+      `Image size (${originalWidth} x ${originalHeight} px) exceeds the safe browser limit.`,
     );
   }
 
@@ -325,14 +325,14 @@ export function rasterizeCanvasSource(
   try {
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) {
-      throw new Error('Canvas 2D tidak tersedia pada browser ini.');
+      throw new Error('Canvas 2D is not available in this browser.');
     }
     ctx.drawImage(source, 0, 0, targetWidth, targetHeight);
     let imageData: ImageData;
     try {
       imageData = ctx.getImageData(0, 0, targetWidth, targetHeight);
     } catch {
-      throw new Error('Gagal membaca piksel gambar dari kanvas. Coba ukuran gambar lebih kecil.');
+      throw new Error('Failed to read image pixels from canvas. Try a smaller image.');
     }
     const gray = normalizeGrayscaleFromRGBA(imageData.data, targetWidth, targetHeight);
     return {
@@ -353,16 +353,24 @@ export async function loadImageFromFile(
   maxDimension: number | null = DEFAULT_MAX_DIMENSION,
 ): Promise<LoadedImageResult> {
   if (file.size === 0) {
-    throw new Error('Berkas gambar kosong.');
+    throw new Error('Image file is empty.');
   }
   if (file.size > MAX_UPLOAD_BYTES) {
-    throw new Error('Ukuran berkas melebihi batas 20 MB.');
+    throw new Error('File size exceeds the 20 MB limit.');
   }
 
   const headerSlice = new Uint8Array(await file.slice(0, 65536).arrayBuffer());
-  const header = inspectImageHeader(headerSlice);
+  let header: ReturnType<typeof inspectImageHeader>;
+  try {
+    header = inspectImageHeader(headerSlice);
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith('Format tidak didukung')) {
+      throw new Error('Unsupported format. Upload a valid PNG, JPG, WebP, or PGM file.');
+    }
+    throw err;
+  }
   if (header.width < 4 || header.height < 4) {
-    throw new Error('Ukuran gambar terlalu kecil (minimal 4 x 4 piksel).');
+    throw new Error('Image is too small (minimum 4 x 4 pixels).');
   }
   if (
     header.width > MAX_DECODE_DIMENSION ||
@@ -370,7 +378,7 @@ export async function loadImageFromFile(
     header.width * header.height > MAX_DECODE_PIXELS
   ) {
     throw new Error(
-      `Dimensi gambar (${header.width} x ${header.height} px) melebihi batas aman pemrosesan (${MAX_DECODE_DIMENSION} px).`,
+      `Image size (${header.width} x ${header.height} px) exceeds the safe limit (${MAX_DECODE_DIMENSION} px).`,
     );
   }
 
@@ -394,7 +402,7 @@ export async function loadImageFromUrl(
   maxDimension: number | null = null,
 ): Promise<LoadedImageResult> {
   if (!url.startsWith('/') || url.startsWith('//')) {
-    throw new Error('Hanya jalur gambar lokal relatif yang diizinkan.');
+    throw new Error('Only relative local image paths are allowed.');
   }
   const cacheKey = `${url}|${maxDimension ?? 'native'}`;
   const cached = sampleCache.get(cacheKey);
@@ -406,7 +414,7 @@ export async function loadImageFromUrl(
   if (url.toLowerCase().endsWith('.pgm')) {
     const res = await fetch(url);
     if (!res.ok) {
-      throw new Error(`Gagal mengunduh sampel PGM (${res.status}).`);
+      throw new Error(`Failed to fetch PGM sample (${res.status}).`);
     }
     const bytes = new Uint8Array(await res.arrayBuffer());
     result = decodePgmBytes(bytes, label, maxDimension);

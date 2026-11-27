@@ -19,54 +19,54 @@ afterEach(() => {
 });
 
 describe('App navigation and theme controls', () => {
-  it('switches tabs via click between Restoration Lab, Kamera Web, Eksperimen Sinusoid, and Petunjuk & Teori', async () => {
+  it('switches tabs via click between Photo Lab, Camera, Pattern Test, and Help', async () => {
     render(<App />);
 
-    const labTab = screen.getByRole('tab', { name: 'Restoration Lab' });
-    const cameraTab = screen.getByRole('tab', { name: 'Kamera Web' });
-    const experimentTab = screen.getByRole('tab', { name: 'Eksperimen Sinusoid' });
-    const guideTab = screen.getByRole('tab', { name: 'Petunjuk & Teori' });
+    const labTab = screen.getByRole('tab', { name: 'Photo Lab' });
+    const cameraTab = screen.getByRole('tab', { name: 'Camera' });
+    const experimentTab = screen.getByRole('tab', { name: 'Pattern Test' });
+    const guideTab = screen.getByRole('tab', { name: 'Help' });
 
     expect(labTab).toHaveAttribute('aria-selected', 'true');
     expect(
-      screen.getByRole('heading', { name: 'Pisahkan gangguan. Temukan kembali detail.' }),
+      screen.getByRole('heading', { name: 'Remove repeating lines. Keep sharp detail.' }),
     ).toBeInTheDocument();
 
     fireEvent.click(cameraTab);
     expect(cameraTab).toHaveAttribute('aria-selected', 'true');
     expect(
-      await screen.findByRole('heading', { name: 'Kamera web: deteksi foto asli dan simulasi periodik' }),
+      await screen.findByRole('heading', { name: 'Camera Photo Cleaner' }),
     ).toBeInTheDocument();
 
     fireEvent.click(experimentTab);
     expect(experimentTab).toHaveAttribute('aria-selected', 'true');
     expect(labTab).toHaveAttribute('aria-selected', 'false');
     expect(
-      await screen.findByRole('heading', { name: 'Lihat bagaimana frekuensi membentuk gangguan.' }),
+      await screen.findByRole('heading', { name: 'See how repeating lines are cleaned.' }),
     ).toBeInTheDocument();
 
     fireEvent.click(guideTab);
     expect(guideTab).toHaveAttribute('aria-selected', 'true');
     expect(
       await screen.findByRole('heading', {
-        name: 'Petunjuk penggunaan dan dasar teori FFT 2D Notch',
+        name: 'How to clean your photos',
       }),
     ).toBeInTheDocument();
 
     fireEvent.click(labTab);
     expect(labTab).toHaveAttribute('aria-selected', 'true');
     expect(
-      screen.getByRole('heading', { name: 'Pisahkan gangguan. Temukan kembali detail.' }),
+      screen.getByRole('heading', { name: 'Remove repeating lines. Keep sharp detail.' }),
     ).toBeInTheDocument();
   });
 
   it('switches tabs and moves focus with ArrowDown, ArrowUp, Home, and End keys', () => {
     render(<App />);
 
-    const labTab = screen.getByRole('tab', { name: 'Restoration Lab' });
-    const cameraTab = screen.getByRole('tab', { name: 'Kamera Web' });
-    const experimentTab = screen.getByRole('tab', { name: 'Eksperimen Sinusoid' });
-    const guideTab = screen.getByRole('tab', { name: 'Petunjuk & Teori' });
+    const labTab = screen.getByRole('tab', { name: 'Photo Lab' });
+    const cameraTab = screen.getByRole('tab', { name: 'Camera' });
+    const experimentTab = screen.getByRole('tab', { name: 'Pattern Test' });
+    const guideTab = screen.getByRole('tab', { name: 'Help' });
 
     labTab.focus();
     expect(labTab).toHaveFocus();
@@ -107,7 +107,7 @@ describe('App navigation and theme controls', () => {
   it('toggles theme between dark and light, updating documentElement.dataset.theme and aria-pressed', () => {
     render(<App />);
 
-    const toggleButtons = screen.getAllByRole('button', { name: 'Aktifkan mode terang' });
+    const toggleButtons = screen.getAllByRole('button', { name: 'Switch to light mode' });
     const topToggle = toggleButtons[0]!;
     expect(document.documentElement.dataset.theme).toBe('dark');
     expect(topToggle).toHaveAttribute('aria-pressed', 'false');
@@ -115,34 +115,34 @@ describe('App navigation and theme controls', () => {
     fireEvent.click(topToggle);
     expect(document.documentElement.dataset.theme).toBe('light');
     expect(topToggle).toHaveAttribute('aria-pressed', 'true');
-    expect(topToggle).toHaveAttribute('aria-label', 'Aktifkan mode gelap');
+    expect(topToggle).toHaveAttribute('aria-label', 'Switch to dark mode');
     expect(window.localStorage.getItem('mini-restoration-lab-theme')).toBe('light');
 
     fireEvent.click(topToggle);
     expect(document.documentElement.dataset.theme).toBe('dark');
     expect(topToggle).toHaveAttribute('aria-pressed', 'false');
-    expect(topToggle).toHaveAttribute('aria-label', 'Aktifkan mode terang');
+    expect(topToggle).toHaveAttribute('aria-label', 'Switch to light mode');
     expect(window.localStorage.getItem('mini-restoration-lab-theme')).toBe('dark');
   });
 
   it('filters sidebar menu items with valid roving tabindex and collapses/expands desktop sidebar rail', () => {
     render(<App />);
 
-    const searchInput = screen.getByPlaceholderText('Cari menu...');
-    fireEvent.change(searchInput, { target: { value: 'sinusoid' } });
-    const filteredTab = screen.getByRole('tab', { name: 'Eksperimen Sinusoid' });
+    const searchInput = screen.getByPlaceholderText('Search menu...');
+    fireEvent.change(searchInput, { target: { value: 'pattern' } });
+    const filteredTab = screen.getByRole('tab', { name: 'Pattern Test' });
     expect(filteredTab).toBeInTheDocument();
-    // Even though active tab (Restoration Lab) is filtered out, first visible tab remains keyboard-focusable.
+    // Even though active tab (Photo Lab) is filtered out, first visible tab remains keyboard-focusable.
     expect(filteredTab).toHaveAttribute('tabindex', '0');
-    expect(screen.queryByRole('tab', { name: 'Restoration Lab' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Photo Lab' })).not.toBeInTheDocument();
 
     fireEvent.keyDown(searchInput, { key: 'Escape' });
-    expect(screen.getByRole('tab', { name: 'Restoration Lab' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Photo Lab' })).toBeInTheDocument();
 
-    const collapseBtn = screen.getByRole('button', { name: 'Ciutkan panel navigasi' });
+    const collapseBtn = screen.getByRole('button', { name: 'Collapse navigation' });
     expect(collapseBtn).toHaveAttribute('aria-expanded', 'true');
     fireEvent.click(collapseBtn);
-    expect(screen.getByRole('button', { name: 'Luaskan panel navigasi' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'Expand navigation' })).toHaveAttribute(
       'aria-expanded',
       'false',
     );
@@ -150,18 +150,18 @@ describe('App navigation and theme controls', () => {
 
   it('preserves tab component state when switching away and returning (P0 tab persistence)', async () => {
     render(<App />);
-    fireEvent.click(screen.getByRole('tab', { name: 'Eksperimen Sinusoid' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Pattern Test' }));
 
-    const u1Input = (await screen.findByLabelText(/Frekuensi u1/i)) as HTMLInputElement;
+    const u1Input = (await screen.findByLabelText(/Horizontal stripes 1/i)) as HTMLInputElement;
     fireEvent.change(u1Input, { target: { value: '42' } });
     expect(u1Input.value).toBe('42');
 
-    // Switch to Guide and back to Experiment — value must persist without remounting.
-    fireEvent.click(screen.getByRole('tab', { name: 'Petunjuk & Teori' }));
-    await screen.findByRole('heading', { name: 'Petunjuk penggunaan dan dasar teori FFT 2D Notch' });
+    // Switch to Help and back to Pattern Test - value must persist without remounting.
+    fireEvent.click(screen.getByRole('tab', { name: 'Help' }));
+    await screen.findByRole('heading', { name: 'How to clean your photos' });
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Eksperimen Sinusoid' }));
-    expect((screen.getByLabelText(/Frekuensi u1/i) as HTMLInputElement).value).toBe('42');
+    fireEvent.click(screen.getByRole('tab', { name: 'Pattern Test' }));
+    expect((screen.getByLabelText(/Horizontal stripes 1/i) as HTMLInputElement).value).toBe('42');
   });
 
   it('opens mobile drawer as an accessible modal dialog and closes on Escape', () => {
@@ -178,17 +178,17 @@ describe('App navigation and theme controls', () => {
 });
 
 describe('RestorationLabTab empty state', () => {
-  it('displays Spectral Instrument intro with interactive sample CTA and upload action when no image is loaded', () => {
+  it('displays plain-language intro with sample CTA and upload action when no image is loaded', () => {
     render(<RestorationLabTab />);
 
     expect(
-      screen.getByRole('heading', { name: 'Pisahkan gangguan. Temukan kembali detail.' }),
+      screen.getByRole('heading', { name: 'Remove repeating lines. Keep sharp detail.' }),
     ).toBeInTheDocument();
-    expect(screen.getByText('LAB RESTORASI CITRA · FFT 2D')).toBeInTheDocument();
+    expect(screen.getByText('PHOTO LINE REMOVER')).toBeInTheDocument();
 
-    const primaryCta = screen.getByRole('button', { name: 'Coba contoh interaktif' });
+    const primaryCta = screen.getByRole('button', { name: 'Try a sample photo' });
     expect(primaryCta).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Unggah gambar' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Upload photo' })).toBeEnabled();
   });
 });
 
@@ -204,18 +204,18 @@ describe('MetricsTable', () => {
       />,
     );
 
-    const baselineRow = screen.getByText('Tanpa perbaikan').closest('tr');
-    const blurRow = screen.getByText('Gaussian blur').closest('tr');
-    const notchRow = screen.getByText('Notch filter').closest('tr');
+    const baselineRow = screen.getByText('Original photo').closest('tr');
+    const blurRow = screen.getByText('Simple blur').closest('tr');
+    const notchRow = screen.getByText('Line remover').closest('tr');
     expect(baselineRow).not.toBeNull();
     expect(blurRow).not.toBeNull();
     expect(notchRow).not.toBeNull();
 
     const baselineCells = within(baselineRow!).getAllByRole('cell');
     expect(baselineCells[1]).toHaveTextContent('20.00 dB');
-    expect(baselineCells[2]).toHaveTextContent('Acuan');
+    expect(baselineCells[2]).toHaveTextContent('Baseline');
     expect(baselineCells[3]).toHaveTextContent('0.5000');
-    expect(baselineCells[4]).toHaveTextContent('Acuan');
+    expect(baselineCells[4]).toHaveTextContent('Baseline');
 
     const blurCells = within(blurRow!).getAllByRole('cell');
     expect(blurCells[1]).toHaveTextContent('18.50 dB');
@@ -246,18 +246,18 @@ describe('MetricsTable', () => {
       />,
     );
 
-    const notchRow = screen.getByText('Notch filter').closest('tr');
+    const notchRow = screen.getByText('Line remover').closest('tr');
     expect(notchRow).not.toBeNull();
 
     const notchCells = within(notchRow!).getAllByRole('cell');
-    expect(notchCells[1]).toHaveTextContent('Tak hingga');
-    expect(notchCells[2]).toHaveTextContent('+Tak hingga');
+    expect(notchCells[1]).toHaveTextContent('Infinity');
+    expect(notchCells[2]).toHaveTextContent('+Infinity');
     expect(notchCells[2]).toHaveClass('metric-delta-pos');
-    expect(notchCells[3]).toHaveTextContent('Tidak tersedia');
-    expect(notchCells[4]).toHaveTextContent('Tidak tersedia');
+    expect(notchCells[3]).toHaveTextContent('Not available');
+    expect(notchCells[4]).toHaveTextContent('Not available');
   });
 
-  it('uses neutral comparison copy for negative and zero deltas against Gaussian blur', () => {
+  it('uses neutral comparison copy for negative and zero deltas against simple blur', () => {
     const { rerender } = render(
       <MetricsTable
         metrics={{
@@ -268,8 +268,8 @@ describe('MetricsTable', () => {
       />,
     );
 
-    expect(screen.getByText('Selisih terhadap Gaussian blur')).toBeInTheDocument();
-    expect(screen.getByText(/Lebih rendah 2\.50 dB dari Gaussian blur/)).toBeInTheDocument();
+    expect(screen.getByText('Gain vs Simple Blur')).toBeInTheDocument();
+    expect(screen.getByText(/2\.50 dB lower than simple blur/)).toBeInTheDocument();
 
     rerender(
       <MetricsTable
@@ -281,22 +281,22 @@ describe('MetricsTable', () => {
       />,
     );
 
-    expect(screen.getByText(/Setara dengan Gaussian blur/)).toBeInTheDocument();
+    expect(screen.getByText(/Equal to simple blur/)).toBeInTheDocument();
   });
 });
 
 describe('SyntheticExperimentTab numeric input drafting', () => {
-  it('allows typing a negative sign and clearing frequency inputs without snapping prematurely', async () => {
+  it('allows typing a negative sign and clearing stripe inputs without snapping prematurely', async () => {
     render(<App />);
-    fireEvent.click(screen.getByRole('tab', { name: 'Eksperimen Sinusoid' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Pattern Test' }));
 
-    const v1Input = (await screen.findByLabelText(/Frekuensi v1/i)) as HTMLInputElement;
+    const v1Input = (await screen.findByLabelText(/Vertical stripes 1/i)) as HTMLInputElement;
     fireEvent.change(v1Input, { target: { value: '-' } });
     expect(v1Input.value).toBe('-');
     fireEvent.change(v1Input, { target: { value: '-14' } });
     expect(v1Input.value).toBe('-14');
 
-    const u1Input = screen.getByLabelText(/Frekuensi u1/i) as HTMLInputElement;
+    const u1Input = screen.getByLabelText(/Horizontal stripes 1/i) as HTMLInputElement;
     fireEvent.change(u1Input, { target: { value: '' } });
     expect(u1Input.value).toBe('');
     fireEvent.change(u1Input, { target: { value: '30' } });
@@ -311,16 +311,16 @@ describe('SigmaChart', () => {
     { sigma: 2.0, psnrDb: 37.4, ssim: 0.9601 },
   ];
 
-  it('displays the optimal sigma summary and calls onSelectSigma when clicking a sigma button', () => {
+  it('displays the best width summary and calls onSelectSigma when clicking a width button', () => {
     const onSelectSigma = vi.fn();
     render(<SigmaChart sweep={sweep} activeSigma={0.5} onSelectSigma={onSelectSigma} />);
 
     expect(
-      screen.getByText(/Sigma optimal pada kurva ini:/i),
-    ).toHaveTextContent(/Sigma optimal pada kurva ini:\s*1\.0\s*\(PSNR 41\.85 dB, SSIM 0\.9854\)/);
+      screen.getByText(/Best width on this graph:/i),
+    ).toHaveTextContent(/Best width on this graph:\s*1\.0\s*\(PSNR 41\.85 dB, SSIM 0\.9854\)/);
 
-    const activeBtn = screen.getByRole('button', { name: 'sigma 0.5' });
-    const targetBtn = screen.getByRole('button', { name: 'sigma 2.0' });
+    const activeBtn = screen.getByRole('button', { name: 'width 0.5' });
+    const targetBtn = screen.getByRole('button', { name: 'width 2.0' });
     expect(activeBtn).toHaveAttribute('aria-pressed', 'true');
     expect(targetBtn).toHaveAttribute('aria-pressed', 'false');
 
@@ -328,7 +328,7 @@ describe('SigmaChart', () => {
     expect(onSelectSigma).toHaveBeenCalledTimes(1);
     expect(onSelectSigma).toHaveBeenCalledWith(2.0);
     expect(
-      screen.getByText(/Titik dipilih: sigma=2\.0 \| PSNR 37\.40 dB \| SSIM 0\.9601/),
+      screen.getByText(/Selected: width=2\.0 \| PSNR 37\.40 dB \| SSIM 0\.9601/),
     ).toBeInTheDocument();
   });
 
@@ -341,12 +341,12 @@ describe('SigmaChart', () => {
 describe('ErrorBoundary', () => {
   function ThrowingChild({ shouldThrow }: { shouldThrow: boolean }) {
     if (shouldThrow) {
-      throw new Error('Simulasi galat render');
+      throw new Error('Simulated render error');
     }
-    return <p>Konten pulih normal</p>;
+    return <p>Recovered content</p>;
   }
 
-  it('catches a child render error and recovers when clicking Muat ulang tampilan', () => {
+  it('catches a child render error and recovers when clicking Reload view', () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       const { rerender } = render(
@@ -356,8 +356,8 @@ describe('ErrorBoundary', () => {
       );
 
       const alert = screen.getByRole('alert');
-      expect(within(alert).getByText('Aplikasi mengalami kesalahan tampilan.')).toBeInTheDocument();
-      expect(within(alert).getByText('Simulasi galat render')).toBeInTheDocument();
+      expect(within(alert).getByText('The app had a display error.')).toBeInTheDocument();
+      expect(within(alert).getByText('Simulated render error')).toBeInTheDocument();
 
       rerender(
         <ErrorBoundary>
@@ -365,10 +365,10 @@ describe('ErrorBoundary', () => {
         </ErrorBoundary>,
       );
 
-      fireEvent.click(screen.getByRole('button', { name: 'Muat ulang tampilan' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Reload view' }));
 
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-      expect(screen.getByText('Konten pulih normal')).toBeInTheDocument();
+      expect(screen.getByText('Recovered content')).toBeInTheDocument();
     } finally {
       consoleErrorSpy.mockRestore();
     }
@@ -376,9 +376,9 @@ describe('ErrorBoundary', () => {
 });
 
 describe('Motion preferences and CameraTab lifecycle', () => {
-  it('toggles data-reduced-motion via header Animasi button', () => {
+  it('toggles data-reduced-motion via header Motion button', () => {
     render(<App />);
-    const motionBtn = screen.getByRole('button', { name: 'Animasi dikurangi' });
+    const motionBtn = screen.getByRole('button', { name: 'Reduce motion' });
     expect(motionBtn).toHaveAttribute('aria-pressed', 'false');
     expect(document.documentElement.getAttribute('data-reduced-motion')).toBe('false');
 
@@ -418,12 +418,12 @@ describe('Motion preferences and CameraTab lifecycle', () => {
     const { rerender } = render(<CameraTab isActive />);
     expect(getUserMediaMock).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Aktifkan kamera' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start Camera' }));
     await waitFor(() => expect(getUserMediaMock).toHaveBeenCalledTimes(1));
     expect(getUserMediaMock).toHaveBeenCalledWith(
       expect.objectContaining({ audio: false }),
     );
-    await screen.findByRole('button', { name: 'Matikan kamera' });
+    await screen.findByRole('button', { name: 'Stop Camera' });
 
     // Switching away stops active media tracks.
     rerender(<CameraTab isActive={false} />);
@@ -431,7 +431,7 @@ describe('Motion preferences and CameraTab lifecycle', () => {
 
     // Re-activate, click start, then switch away before permission promise resolves.
     rerender(<CameraTab isActive />);
-    fireEvent.click(screen.getByRole('button', { name: 'Aktifkan kamera' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start Camera' }));
     rerender(<CameraTab isActive={false} />);
 
     const lateStop = vi.fn();
@@ -441,5 +441,40 @@ describe('Motion preferences and CameraTab lifecycle', () => {
     } as unknown as MediaStream);
 
     await waitFor(() => expect(lateStop).toHaveBeenCalledTimes(1));
+  });
+
+  it('defaults to Low Light, keeps Signal Analyzer hidden by default, opens on demand, and persists profile', () => {
+    render(<CameraTab isActive />);
+
+    // Clean default view: Signal Analyzer is not rendered and Low Light is active.
+    expect(screen.queryByText('Signal Analyzer')).not.toBeInTheDocument();
+    const lowLightBtn = screen.getByRole('button', { name: 'Low Light' });
+    expect(lowLightBtn).toHaveAttribute('aria-pressed', 'true');
+
+    // Open Signal Analyzer on demand and verify plain-language Low Light sliders.
+    fireEvent.click(screen.getByRole('button', { name: 'Analyzer' }));
+    expect(screen.getByText('Signal Analyzer')).toBeInTheDocument();
+    expect(screen.getByLabelText(/Noise cleanup/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Brightness & clarity/i)).toBeInTheDocument();
+
+    // Persist Fast 128px + 15 FPS profile to localStorage.
+    fireEvent.click(screen.getByRole('button', { name: 'Fast 128px' }));
+    fireEvent.click(screen.getByRole('button', { name: '15 FPS' }));
+    expect(window.localStorage.getItem('fftd-notch-live-profile')).toBe(
+      JSON.stringify({ resolution: 128, maxFps: 15 }),
+    );
+
+    // Close Analyzer explicitly, switch to Remove Lines, then re-open Analyzer to verify controls.
+    fireEvent.click(screen.getByRole('button', { name: 'Close Signal Analyzer' }));
+    expect(screen.queryByText('Signal Analyzer')).not.toBeInTheDocument();
+
+    const linesBtn = screen.getByRole('button', { name: 'Remove Lines' });
+    fireEvent.click(linesBtn);
+    expect(linesBtn).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Analyzer' }));
+    expect(screen.getByLabelText(/Cleanup width/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close Signal Analyzer' }));
+    expect(screen.queryByText('Signal Analyzer')).not.toBeInTheDocument();
   });
 });

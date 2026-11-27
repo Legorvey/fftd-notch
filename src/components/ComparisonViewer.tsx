@@ -108,7 +108,7 @@ export const ComparisonViewer = memo(function ComparisonViewer({
         className={`split-stage${dragging ? ' is-dragging' : ''}`}
         tabIndex={0}
         role="group"
-        aria-label={`Perbandingan ${leftLabel} dan ${rightLabel}. Gunakan panah kiri atau kanan untuk menggeser pemisah.`}
+        aria-label={`Comparison between ${leftLabel} and ${rightLabel}. Use left or right arrow keys to move the divider.`}
         style={{ aspectRatio: `${width} / ${height}`, maxHeight: 'min(70dvh, 640px)', cursor: 'ew-resize' }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -122,7 +122,7 @@ export const ComparisonViewer = memo(function ComparisonViewer({
           height={height}
           className="split-layer-base display-canvas"
           role="img"
-          aria-label={`Sisi kanan: ${rightLabel}`}
+          aria-label={`Right side: ${rightLabel}`}
         />
         <div
           className="split-layer-overlay"
@@ -135,7 +135,7 @@ export const ComparisonViewer = memo(function ComparisonViewer({
             className="display-canvas"
             style={{ width: '100%', height: '100%' }}
             role="img"
-            aria-label={`Sisi kiri: ${leftLabel}`}
+            aria-label={`Left side: ${leftLabel}`}
           />
         </div>
 
@@ -148,7 +148,7 @@ export const ComparisonViewer = memo(function ComparisonViewer({
 
       <div className="split-slider-row">
         <label htmlFor={sliderId} className="field-label" style={{ flex: '0 0 auto' }}>
-          Geser pemisah perbandingan
+          Split divider
         </label>
         <input
           id={sliderId}
@@ -161,14 +161,14 @@ export const ComparisonViewer = memo(function ComparisonViewer({
           aria-valuetext={`${splitPercent}% ${leftLabel}, ${100 - splitPercent}% ${rightLabel}`}
         />
         <span className="mono-value">{splitPercent}%</span>
-        <div className="btn-segmented" role="group" aria-label="Posisi cepat pemisah">
+        <div className="btn-segmented" role="group" aria-label="Quick split positions">
           <button
             type="button"
             className="btn btn-compact btn-toggle"
             aria-pressed={splitPercent === 0}
             onClick={() => setSplitPercent(0)}
           >
-            100% Hasil
+            100% Cleaned
           </button>
           <button
             type="button"
@@ -184,7 +184,7 @@ export const ComparisonViewer = memo(function ComparisonViewer({
             aria-pressed={splitPercent === 100}
             onClick={() => setSplitPercent(100)}
           >
-            100% Asli
+            100% Original
           </button>
         </div>
       </div>
