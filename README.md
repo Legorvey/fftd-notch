@@ -1,49 +1,84 @@
+<div align="center">
+
 # FFTD Notch — Restoration Lab & Photo Cleaner
 
-**One Platform, Two Experiences.**
+**Browser-based 2D FFT Notch Filtering & Real-Time Image Restoration (PWA)**
 
-FFTD Notch adalah platform restorasi citra digital 100% lokal di browser (proyek PSD Kelompok H, Universitas Padjadjaran) yang menggabungkan dua pengalaman utama dalam satu aplikasi PWA:
+[![React](https://img.shields.io/badge/React-19-20232A?style=flat-square&logo=react&logoColor=61DAFB)](src/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)](src/)
+[![Vite](https://img.shields.io/badge/Vite-646CFF?style=flat-square&logo=vite&logoColor=white)](vite.config.ts)
+[![Vitest](https://img.shields.io/badge/Tested_with-Vitest-6E9F18?style=flat-square&logo=vitest&logoColor=white)](src/)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](requirements.txt)
+[![Vercel](https://img.shields.io/badge/Deployed_on-Vercel-000000?style=flat-square&logo=vercel&logoColor=white)](vercel.json)
 
-1. **Restoration Lab (`/lab`)** — *Understand the technology*: laboratorium ilmiah untuk analisis spektrum FFT 2D (`Float64`), notch-reject filtering manual/otomatis, simulasi kamera terkontrol, eksperimen sinusoid sintetis, evaluasi PSNR/SSIM dengan referensi bersih, serta paritas numerik terhadap paket Python.
-2. **Photo Cleaner (`/cleaner`)** — *Use the technology*: alur praktis *mobile-first* untuk kamera live dan unggah foto dengan mode **Low Light** (Adaptive Wiener + tone lift), **Anti-Moiré** (Gaussian/Butterworth Notch `Float32` + EMA peak tracker), **Despeckle** (Median 3×3), **Original**, live split before/after, **Signal Analyzer**, ekspor PNG/Share, dan **Analyze in Restoration Lab** (*Freeze to Lab*).
+[Overview](#overview) · [Modes](#modes) · [DSP Architecture](#dsp-architecture) · [Run Locally](#run-locally) · [Camera, PWA & Deployment](#camera-pwa--deployment) · [Documentation & Credits](#documentation--credits)
 
----
-
-## Arsitektur & Metode DSP
-
-| Aspek | Restoration Lab (`Float64`) | Photo Cleaner (`Float32`) |
-|---|---|---|
-| **Domain & Presisi** | Grayscale `Float64` unpadded (Radix-2 Cooley-Tukey & Bluestein) | Warna YCbCr BT.601 `Float32` reflect-padded power-of-2 |
-| **Filter Periodik** | Gaussian notch-reject + simetri konjugat | Gaussian & Butterworth (orde 1, 2, 4) notch-reject |
-| **Filter Spasial** | Gaussian blur pembanding (`reflect`) | Adaptive Wiener (`Low Light`) & Median 3×3 (`Despeckle`) |
-| **Deteksi Puncak** | Kandidat spektral & otomatis (jendela Hann + MAD Z-score) | Pelacakan puncak real-time (jendela Hann + EMA + histeresis + Lock Pattern) |
-| **Eksekusi** | Web Worker (`src/workers/dsp.worker.ts`) | Web Worker terpisah (`src/workers/liveCamera.worker.ts`) dengan backpressure |
+</div>
 
 ---
 
-## Menjalankan Secara Lokal
+## Overview
 
-### Aplikasi Web (Vite + React + TypeScript + PWA)
+**FFTD Notch** is a 100% local, browser-based digital image restoration platform built for the Digital Signal Processing (PSD) course by Group H at Universitas Padjadjaran. It runs entirely client-side as a Progressive Web App (PWA) with no backend or external API calls.
 
-Prasyarat: **Node.js >= 20.19.0** dan **npm**.
+The application combines two workflows in one interface:
+1. **Restoration Lab (`/lab`)** — An analytical environment for 2D FFT spectrum inspection, manual/automatic notch-reject filtering, controlled camera simulation, synthetic sinusoid experiments, PSNR/SSIM evaluation against clean references, and numerical parity checks against the Python reference package.
+2. **Photo Cleaner (`/cleaner`)** — A mobile-first workflow for live camera capture and photo uploads, supporting **Low Light**, **Anti-Moiré**, **Despeckle**, and **Original** modes, live before/after split view, a **Signal Analyzer**, PNG/Share export, and **Analyze in Restoration Lab** (*Freeze to Lab*).
+
+---
+
+## Modes
+
+### 1. Restoration Lab (`/lab`)
+Designed for studying how periodic noise and frequency-domain filtering behave:
+- **2D FFT Spectrum Analysis:** Inspects magnitude spectra in `Float64` precision.
+- **Notch-Reject Filtering:** Supports both manual notch placement and automatic spectral peak detection (Hann window + MAD Z-score).
+- **Controlled Experiments:** Includes synthetic sinusoid generators and PSNR/SSIM metrics against clean reference images.
+
+### 2. Photo Cleaner (`/cleaner`)
+Designed for practical, real-time image cleanup on mobile and desktop:
+- **Low Light:** Adaptive Wiener filtering + tone lift.
+- **Anti-Moiré:** Gaussian/Butterworth notch-reject (`Float32`) with real-time EMA peak tracking, hysteresis, and Lock Pattern.
+- **Despeckle:** 3×3 Median spatial filter.
+- **Original:** Unfiltered passthrough for direct comparison via the live split slider.
+
+---
+
+## DSP Architecture
+
+| Aspect | Restoration Lab (`Float64`) | Photo Cleaner (`Float32`) |
+| :--- | :--- | :--- |
+| **Domain & Precision** | Grayscale `Float64` unpadded (Radix-2 Cooley-Tukey & Bluestein) | Color YCbCr BT.601 `Float32` reflect-padded power-of-2 |
+| **Periodic Filter** | Gaussian notch-reject + conjugate symmetry | Gaussian & Butterworth (order 1, 2, 4) notch-reject |
+| **Spatial Filter** | Gaussian blur reference (`reflect`) | Adaptive Wiener (`Low Light`) & Median 3×3 (`Despeckle`) |
+| **Peak Detection** | Spectral candidates & automatic (Hann window + MAD Z-score) | Real-time peak tracking (Hann window + EMA + hysteresis + Lock Pattern) |
+| **Execution** | Web Worker (`src/workers/dsp.worker.ts`) | Dedicated Web Worker (`src/workers/liveCamera.worker.ts`) with backpressure |
+
+---
+
+## Run Locally
+
+### Web Application (Vite + React + TypeScript + PWA)
+
+**Prerequisites:** `Node.js >= 20.19.0` and `npm`.
 
 ```bash
 npm ci
 npm run dev
 ```
 
-Perintah verifikasi dan build:
+Verification and production build commands:
 
 ```bash
-npm run typecheck   # Pemeriksaan tipe TypeScript
+npm run typecheck   # TypeScript type checking
 npm test            # Unit & integration tests (Vitest)
-npm run build       # Build produksi + Service Worker & Web Manifest ke dist/
-npm run preview     # Pratinjau build produksi secara lokal
+npm run build       # Production build + Service Worker & Web Manifest to dist/
+npm run preview     # Preview production build locally
 ```
 
-### Paket Referensi Python (Opsional / Akademik)
+### Python Reference Package (Optional / Academic)
 
-Prasyarat: **Python >= 3.10**.
+**Prerequisites:** `Python >= 3.10`.
 
 ```bash
 pip install -r requirements.txt
@@ -54,17 +89,17 @@ streamlit run app.py
 
 ---
 
-## Persyaratan Kamera, PWA Offline, dan Deployment
+## Camera, PWA & Deployment
 
-- **Akses Kamera Web**: Memerlukan koneksi aman (**HTTPS** atau `localhost`). Jika izin kamera ditolak atau perangkat tidak tersedia, unggah foto lokal tetap tersedia.
-- **PWA & Offline**: Menggunakan `vite-plugin-pwa` dengan registrasi eksternal (`/registerSW.js`) yang patuh CSP `script-src 'self'`. Aset aplikasi, kedua Web Worker, font lokal, dan sampel bawaan dapat diakses offline setelah minimal satu kunjungan online pertama. Pada **iOS Safari**, instalasi PWA dilakukan manual melalui menu **Share → Add to Home Screen**.
-- **Deploy ke Vercel**: `vercel.json` sudah mengonfigurasi SPA rewrite untuk `/lab` dan `/cleaner`, pengecualian rewrite untuk `sw.js`/`registerSW.js`/`manifest.webmanifest`, header keamanan ketat (CSP, HSTS, `Permissions-Policy: camera=(self)`), serta aturan cache.
+- **Web Camera Access:** Requires a secure context (**HTTPS** or `localhost`). If camera permissions are denied or unavailable, local photo upload remains available.
+- **Offline PWA Support:** Built with `vite-plugin-pwa` using external registration (`/registerSW.js`) compliant with `script-src 'self'` CSP. App assets, both Web Workers, local fonts, and built-in samples work offline after the first online visit. On **iOS Safari**, install manually via **Share → Add to Home Screen**.
+- **Vercel Deployment:** [`vercel.json`](vercel.json) configures SPA rewrites for `/lab` and `/cleaner`, rewrite exclusions for `sw.js`, `registerSW.js`, and `manifest.webmanifest`, strict security headers (CSP, HSTS, `Permissions-Policy: camera=(self)`), and cache rules.
 
 ---
 
-## Dokumentasi & Atribusi
+## Documentation & Credits
 
-- [Laporan Integrasi Arsitektur (`docs/integration.md`)](docs/integration.md)
-- [Laporan Verifikasi & Pengujian (`docs/verification.md`)](docs/verification.md)
-- **Atribusi Akademik**: Proyek Pemrosesan Sinyal Digital Kelompok H, Universitas Padjadjaran.
-- **Kontributor Repositori (terverifikasi dari riwayat Git)**: `Legorvey` (Restoration Lab & arsitektur ilmiah `Float64`) dan `Caradhina` (Photo Cleaner real-time `Float32` & fondasi PWA).
+- [Architecture Integration Report (`docs/integration.md`)](docs/integration.md)
+- [Verification & Testing Report (`docs/verification.md`)](docs/verification.md)
+- **Academic Attribution:** Digital Signal Processing (PSD) Project — Group H, Universitas Padjadjaran.
+- **Repository Contributors (verified from Git history):** `Legorvey` (Restoration Lab & `Float64` scientific architecture) and `Caradhina` (real-time `Float32` Photo Cleaner & PWA foundation).
