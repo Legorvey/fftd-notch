@@ -16,6 +16,7 @@ import {
   type LabTab,
   type WorkspaceId,
 } from './utils/navigation';
+import { registerPwaUpdate } from './utils/pwaUpdate';
 
 const PhotoCleanerWorkspace = lazy(() =>
   import('./components/PhotoCleanerWorkspace').then((m) => ({ default: m.PhotoCleanerWorkspace })),
@@ -67,6 +68,7 @@ export function App() {
     kind: QuickSampleKind;
   } | null>(null);
   const [labHandoffRequest, setLabHandoffRequest] = useState<LabHandoffRequest | null>(null);
+  const [pwaApplyUpdate, setPwaApplyUpdate] = useState<(() => void) | null>(null);
 
   const mobileTriggerRef = useRef<HTMLButtonElement | null>(null);
   const workspaceRef = useRef<HTMLElement | null>(null);
@@ -116,6 +118,12 @@ export function App() {
   useEffect(() => {
     document.documentElement.lang = workspace === 'cleaner' ? 'en' : 'id';
   }, [workspace]);
+
+  useEffect(() => {
+    return registerPwaUpdate((applyUpdate) => {
+      setPwaApplyUpdate(() => applyUpdate);
+    });
+  }, []);
 
   // Record initial history state and sync browser Back/Forward navigation.
   useEffect(() => {
@@ -244,7 +252,6 @@ export function App() {
           <Sidebar
             activeTab={labTab}
             onSelectTab={handleSelectLabTab}
-            onSelectWorkspace={handleSelectWorkspace}
             onQuickSample={handleQuickSample}
             collapsed={sidebarCollapsed}
             onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
@@ -274,6 +281,37 @@ export function App() {
 
           <main ref={workspaceRef} id="main-content" className="main-workspace">
             <div ref={workspaceContentRef} className="workspace-inner">
+              {pwaApplyUpdate ? (
+                <div className="status-banner status-banner-info pwa-update-banner" role="status">
+                  <div className="handoff-banner-content">
+                    <span className="status-prefix">
+                      {workspace === 'cleaner' ? 'UPDATE' : 'PEMBARUAN'}
+                    </span>
+                    <span>
+                      {workspace === 'cleaner'
+                        ? 'A new app version is ready. Save or export any active work before reloading.'
+                        : 'Versi baru aplikasi tersedia. Simpan atau unduh hasil kerja Anda sebelum memuat ulang.'}
+                    </span>
+                  </div>
+                  <div className="handoff-banner-actions">
+                    <button
+                      type="button"
+                      className="btn btn-compact btn-primary"
+                      onClick={() => pwaApplyUpdate()}
+                    >
+                      {workspace === 'cleaner' ? 'Update now' : 'Perbarui sekarang'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-compact"
+                      onClick={() => setPwaApplyUpdate(null)}
+                    >
+                      {workspace === 'cleaner' ? 'Later' : 'Nanti'}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
               <div className="workspace-pane" hidden={workspace !== 'lab'}>
                 <div className="tab-pane" hidden={labTab !== 'lab'}>
                   <ErrorBoundary inline>
@@ -351,7 +389,7 @@ export function App() {
 
               {visitedCleaner ? (
                 <div className="workspace-pane" hidden={workspace !== 'cleaner'}>
-                  <ErrorBoundary inline>
+                  <ErrorBoundary inline locale="en">
                     <Suspense
                       fallback={
                         <div className="panel loading-panel" role="status" aria-live="polite">
@@ -372,9 +410,15 @@ export function App() {
 
               <footer className="site-footer">
                 <div className="footer-inner">
-                  <span>FFTD Notch · Proyek PSD Kelompok H, Universitas Padjadjaran</span>
                   <span>
-                    Pemrosesan 100% lokal di browser (Float64 Lab &amp; Float32 Live Web Workers)
+                    {workspace === 'cleaner'
+                      ? 'FFTD Notch · DSP Project Group H, Universitas Padjadjaran'
+                      : 'FFTD Notch · Proyek PSD Kelompok H, Universitas Padjadjaran'}
+                  </span>
+                  <span>
+                    {workspace === 'cleaner'
+                      ? '100% local browser processing (Float64 Lab & Float32 Live Web Workers)'
+                      : 'Pemrosesan 100% lokal di browser (Float64 Lab & Float32 Live Web Workers)'}
                   </span>
                 </div>
               </footer>

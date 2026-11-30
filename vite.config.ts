@@ -8,17 +8,9 @@ export default defineConfig({
     VitePWA({
       // Prompt/passive activation avoids interrupting active camera capture or discarding unsaved work.
       registerType: 'prompt',
-      // Use external script registration to stay strictly compliant with vercel.json CSP (script-src 'self').
-      injectRegister: 'script',
-      includeAssets: [
-        'favicon.svg',
-        'apple-touch-icon.png',
-        'pwa-192x192.png',
-        'pwa-512x512.png',
-        'samples/camera.png',
-        'samples/camera_periodic.png',
-        'samples/boy_noisy.pgm',
-      ],
+      // App code registers /sw.js via src/utils/pwaUpdate.ts to avoid duplicate precache entries and allow safe user-triggered updates.
+      injectRegister: null,
+      includeManifestIcons: false,
       manifest: {
         name: 'FFTD Notch — Restoration Lab & Photo Cleaner',
         short_name: 'FFTD Notch',

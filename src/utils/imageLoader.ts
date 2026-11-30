@@ -24,6 +24,12 @@ export const MAX_DECODE_DIMENSION = 8192;
 export const MAX_DECODE_PIXELS = 33_554_432;
 export const MAX_PROCESS_DIMENSION = 2048;
 
+export type MessageLocale = 'id' | 'en';
+
+function msg(locale: MessageLocale, idText: string, enText: string): string {
+  return locale === 'en' ? enText : idText;
+}
+
 const sampleCache = new Map<string, LoadedImageResult>();
 
 function sanitizeDisplayName(name: string): string {
@@ -34,7 +40,10 @@ function sanitizeDisplayName(name: string): string {
 }
 
 // Parse Netpbm PGM header (P2 ASCII or P5 binary) and return dimensions + pixel data offset.
-function parsePgmHeader(bytes: Uint8Array): {
+function parsePgmHeader(
+  bytes: Uint8Array,
+  locale: MessageLocale = 'id',
+): {
   magic: 'P2' | 'P5';
   width: number;
   height: number;
@@ -59,11 +68,11 @@ function parsePgmHeader(bytes: Uint8Array): {
   }
 
   if (tokens.length < 4) {
-    throw new Error('Header berkas PGM tidak lengkap.');
+    throw new Error(msg(locale, 'Header berkas PGM tidak lengkap.', 'Incomplete PGM file header.'));
   }
   const magic = tokens[0];
   if (magic !== 'P2' && magic !== 'P5') {
-    throw new Error('Hanya format PGM P2 atau P5 yang didukung.');
+    throw new Error(msg(locale, 'Hanya format PGM P2 atau P5 yang didukung.', 'Only PGM P2 or P5 formats are supported.'));
   }
   const width = Number.parseInt(tokens[1]!, 10);
   const height = Number.parseInt(tokens[2]!, 10);
@@ -77,7 +86,7 @@ function parsePgmHeader(bytes: Uint8Array): {
     maxVal < 1 ||
     maxVal > 65535
   ) {
-    throw new Error('Dimensi atau maxval pada berkas PGM tidak valid.');
+    throw new Error(msg(locale, 'Dimensi atau maxval pada berkas PGM tidak valid.', 'Invalid PGM dimensions or maxval.'));
   }
   if (pos < bytes.length && isWs(bytes[pos]!)) pos++;
   return { magic, width, height, maxVal, dataOffset: pos };
@@ -87,17 +96,24 @@ function decodePgmBytes(
   bytes: Uint8Array,
   name: string,
   maxDimension: number | null,
+  locale: MessageLocale = 'id',
 ): LoadedImageResult {
-  const { magic, width, height, maxVal, dataOffset } = parsePgmHeader(bytes);
+  const { magic, width, height, maxVal, dataOffset } = parsePgmHeader(bytes, locale);
   if (width < 4 || height < 4) {
-    throw new Error('Ukuran gambar terlalu kecil (minimal 4 x 4 piksel).');
+    throw new Error(msg(locale, 'Ukuran gambar terlalu kecil (minimal 4 x 4 piksel).', 'Image is too small (minimum 4 x 4 pixels).'));
   }
   if (
     width > MAX_DECODE_DIMENSION ||
     height > MAX_DECODE_DIMENSION ||
     width * height > MAX_DECODE_PIXELS
   ) {
-    throw new Error(`Dimensi gambar (${width} x ${height} px) melebihi batas aman pemrosesan.`);
+    throw new Error(
+      msg(
+        locale,
+        `Dimensi gambar (${width} x ${height} px) melebihi batas aman pemrosesan.`,
+        `Image dimensions (${width} x ${height} px) exceed the safe processing limit.`,
+      ),
+    );
   }
 
   const total = width * height;
@@ -107,14 +123,14 @@ function decodePgmBytes(
   if (magic === 'P5') {
     if (maxVal < 256) {
       if (dataOffset + total > bytes.length) {
-        throw new Error('Data piksel PGM P5 terpotong.');
+        throw new Error(msg(locale, 'Data piksel PGM P5 terpotong.', 'Truncated PGM P5 pixel data.'));
       }
       for (let i = 0; i < total; i++) {
         raw[i] = bytes[dataOffset + i]! * invMax;
       }
     } else {
       if (dataOffset + total * 2 > bytes.length) {
-        throw new Error('Data piksel PGM P5 16-bit terpotong.');
+        throw new Error(msg(locale, 'Data piksel PGM P5 16-bit terpotong.', 'Truncated 16-bit PGM P5 pixel data.'));
       }
       for (let i = 0; i < total; i++) {
         const hi = bytes[dataOffset + i * 2]!;
@@ -126,7 +142,7 @@ function decodePgmBytes(
     const ascii = new TextDecoder().decode(bytes.subarray(dataOffset));
     const parts = ascii.trim().split(/\s+/);
     if (parts.length < total) {
-      throw new Error('Data piksel PGM P2 terpotong.');
+      throw new Error(msg(locale, 'Data piksel PGM P2 terpotong.', 'Truncated PGM P2 pixel data.'));
     }
     for (let i = 0; i < total; i++) {
       const val = Number.parseInt(parts[i]!, 10);
@@ -175,7 +191,10 @@ function decodePgmBytes(
 }
 
 // Inspect PNG, JPEG, WebP, or PGM magic bytes and header dimensions before browser image decode.
-export function inspectImageHeader(bytes: Uint8Array): {
+export function inspectImageHeader(
+  bytes: Uint8Array,
+  locale: MessageLocale = 'id',
+): {
   format: 'png' | 'jpeg' | 'webp' | 'pgm';
   width: number;
   height: number;
@@ -232,7 +251,7 @@ export function inspectImageHeader(bytes: Uint8Array): {
       }
       off += segLen;
     }
-    throw new Error('Header dimensi JPEG tidak valid atau terpotong.');
+    throw new Error(msg(locale, 'Header dimensi JPEG tidak valid atau terpotong.', 'Invalid or truncated JPEG dimension header.'));
   }
 
   if (
@@ -275,20 +294,34 @@ export function inspectImageHeader(bytes: Uint8Array): {
     (bytes[1] === 0x32 || bytes[1] === 0x35) &&
     (bytes[2] === 0x0a || bytes[2] === 0x0d || bytes[2] === 0x20 || bytes[2] === 0x09)
   ) {
-    const pgm = parsePgmHeader(bytes);
+    const pgm = parsePgmHeader(bytes, locale);
     return { format: 'pgm', width: pgm.width, height: pgm.height };
   }
 
-  throw new Error('Format tidak didukung. Unggah berkas PNG, JPG, WebP, atau PGM yang valid.');
+  throw new Error(
+    msg(
+      locale,
+      'Format tidak didukung. Unggah berkas PNG, JPG, WebP, atau PGM yang valid.',
+      'Unsupported format. Upload a valid PNG, JPG, WebP, or PGM file.',
+    ),
+  );
 }
 
-function decodeImageElement(src: string): Promise<HTMLImageElement> {
+function decodeImageElement(src: string, locale: MessageLocale = 'id'): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => resolve(img);
     img.onerror = () =>
-      reject(new Error('Gagal membaca berkas gambar. Pastikan format PNG, JPG, WebP, atau PGM valid.'));
+      reject(
+        new Error(
+          msg(
+            locale,
+            'Gagal membaca berkas gambar. Pastikan format PNG, JPG, WebP, atau PGM valid.',
+            'Failed to decode image file. Ensure it is a valid PNG, JPG, WebP, or PGM image.',
+          ),
+        ),
+      );
     img.src = src;
   });
 }
@@ -478,11 +511,18 @@ export function rasterizeCanvasSourceToRgba(
   originalHeight: number,
   name: string,
   maxDimension: number | null = DEFAULT_MAX_DIMENSION,
-  options?: { evenDimensions?: boolean; minDimension?: number },
+  options?: { evenDimensions?: boolean; minDimension?: number; locale?: MessageLocale },
 ): LoadedRgbaImageResult {
+  const locale = options?.locale ?? 'id';
   const minDim = options?.minDimension ?? 4;
   if (originalWidth < minDim || originalHeight < minDim) {
-    throw new Error(`Ukuran gambar terlalu kecil (minimal ${minDim} x ${minDim} piksel).`);
+    throw new Error(
+      msg(
+        locale,
+        `Ukuran gambar terlalu kecil (minimal ${minDim} x ${minDim} piksel).`,
+        `Image is too small (minimum ${minDim} x ${minDim} pixels).`,
+      ),
+    );
   }
   if (
     originalWidth > MAX_DECODE_DIMENSION ||
@@ -490,7 +530,11 @@ export function rasterizeCanvasSourceToRgba(
     originalWidth * originalHeight > MAX_DECODE_PIXELS
   ) {
     throw new Error(
-      `Dimensi gambar (${originalWidth} x ${originalHeight} px) melebihi batas aman pemrosesan browser.`,
+      msg(
+        locale,
+        `Dimensi gambar (${originalWidth} x ${originalHeight} px) melebihi batas aman pemrosesan browser.`,
+        `Image dimensions (${originalWidth} x ${originalHeight} px) exceed safe browser processing limits.`,
+      ),
     );
   }
 
@@ -507,14 +551,22 @@ export function rasterizeCanvasSourceToRgba(
   try {
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) {
-      throw new Error('Canvas 2D tidak tersedia pada browser ini.');
+      throw new Error(
+        msg(locale, 'Canvas 2D tidak tersedia pada browser ini.', 'Canvas 2D is unavailable in this browser.'),
+      );
     }
     ctx.drawImage(source, 0, 0, targetWidth, targetHeight);
     let imageData: ImageData;
     try {
       imageData = ctx.getImageData(0, 0, targetWidth, targetHeight);
     } catch {
-      throw new Error('Gagal membaca piksel gambar dari kanvas. Coba ukuran gambar lebih kecil.');
+      throw new Error(
+        msg(
+          locale,
+          'Gagal membaca piksel gambar dari kanvas. Coba ukuran gambar lebih kecil.',
+          'Failed to read pixels from canvas. Try a smaller image.',
+        ),
+      );
     }
     return {
       width: targetWidth,
@@ -535,6 +587,7 @@ export function captureRgbaFromVideo(
   video: HTMLVideoElement,
   maxDimension: number | null = DEFAULT_MAX_DIMENSION,
   name = 'camera_capture.png',
+  locale: MessageLocale = 'id',
 ): LoadedRgbaImageResult {
   return rasterizeCanvasSourceToRgba(
     video,
@@ -542,27 +595,34 @@ export function captureRgbaFromVideo(
     video.videoHeight,
     name,
     maxDimension,
-    { evenDimensions: true, minDimension: 16 },
+    { evenDimensions: true, minDimension: 16, locale },
   );
 }
 
 export async function loadRgbaImageFromFile(
   file: File,
   maxDimension: number | null = DEFAULT_MAX_DIMENSION,
-  options?: { evenDimensions?: boolean; minDimension?: number },
+  options?: { evenDimensions?: boolean; minDimension?: number; locale?: MessageLocale },
 ): Promise<LoadedRgbaImageResult> {
+  const locale = options?.locale ?? 'id';
   const minDim = options?.minDimension ?? 4;
   if (file.size === 0) {
-    throw new Error('Berkas gambar kosong.');
+    throw new Error(msg(locale, 'Berkas gambar kosong.', 'Image file is empty.'));
   }
   if (file.size > MAX_UPLOAD_BYTES) {
-    throw new Error('Ukuran berkas melebihi batas 20 MB.');
+    throw new Error(msg(locale, 'Ukuran berkas melebihi batas 20 MB.', 'File size exceeds the 20 MB limit.'));
   }
 
   const headerSlice = new Uint8Array(await file.slice(0, 65536).arrayBuffer());
-  const header = inspectImageHeader(headerSlice);
+  const header = inspectImageHeader(headerSlice, locale);
   if (header.width < minDim || header.height < minDim) {
-    throw new Error(`Ukuran gambar terlalu kecil (minimal ${minDim} x ${minDim} piksel).`);
+    throw new Error(
+      msg(
+        locale,
+        `Ukuran gambar terlalu kecil (minimal ${minDim} x ${minDim} piksel).`,
+        `Image is too small (minimum ${minDim} x ${minDim} pixels).`,
+      ),
+    );
   }
   if (
     header.width > MAX_DECODE_DIMENSION ||
@@ -570,13 +630,17 @@ export async function loadRgbaImageFromFile(
     header.width * header.height > MAX_DECODE_PIXELS
   ) {
     throw new Error(
-      `Dimensi gambar (${header.width} x ${header.height} px) melebihi batas aman pemrosesan (${MAX_DECODE_DIMENSION} px).`,
+      msg(
+        locale,
+        `Dimensi gambar (${header.width} x ${header.height} px) melebihi batas aman pemrosesan (${MAX_DECODE_DIMENSION} px).`,
+        `Image dimensions (${header.width} x ${header.height} px) exceed the safe processing limit (${MAX_DECODE_DIMENSION} px).`,
+      ),
     );
   }
 
   if (header.format === 'pgm') {
     const fullBytes = new Uint8Array(await file.arrayBuffer());
-    const gray = decodePgmBytes(fullBytes, file.name, maxDimension);
+    const gray = decodePgmBytes(fullBytes, file.name, maxDimension, locale);
     let outW = gray.width;
     let outH = gray.height;
     let outData = gray.data;
@@ -617,7 +681,7 @@ export async function loadRgbaImageFromFile(
 
   const url = URL.createObjectURL(file);
   try {
-    const img = await decodeImageElement(url);
+    const img = await decodeImageElement(url, locale);
     return rasterizeCanvasSourceToRgba(
       img,
       img.naturalWidth,

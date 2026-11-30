@@ -39,6 +39,7 @@ export function Header({
   mobileTriggerRef,
 }: HeaderProps) {
   const showGuideShortcut = workspace !== 'lab' || labTab !== 'guide';
+  const isCleaner = workspace === 'cleaner';
 
   return (
     <header className="top-bar">
@@ -59,7 +60,7 @@ export function Header({
           </button>
         ) : null}
 
-        <div className="breadcrumb" aria-label="Lokasi halaman saat ini">
+        <div className="breadcrumb" aria-label={isCleaner ? 'Current page' : 'Lokasi halaman saat ini'}>
           <h1 className="top-bar-title">FFTD Notch</h1>
           {workspace === 'lab' ? (
             <>
@@ -72,7 +73,7 @@ export function Header({
         </div>
       </div>
 
-      <nav className="workspace-switcher" aria-label="Workspace switcher">
+      <nav className="workspace-switcher" aria-label={isCleaner ? 'Workspace switcher' : 'Pengalih ruang kerja'}>
         <button
           type="button"
           className={`workspace-switch-btn${workspace === 'lab' ? ' is-active' : ''}`}
@@ -97,9 +98,9 @@ export function Header({
             type="button"
             className="btn btn-compact header-help-btn"
             onClick={onOpenGuide}
-            aria-label={workspace === 'cleaner' ? 'Open Guide & Theory' : 'Buka Petunjuk dan Teori'}
+            aria-label={isCleaner ? 'Open Guide & Theory' : 'Buka Petunjuk dan Teori'}
           >
-            <span>{workspace === 'cleaner' ? 'Guide' : 'Panduan'}</span>
+            <span>{isCleaner ? 'Guide' : 'Panduan'}</span>
           </button>
         ) : null}
 
@@ -111,12 +112,28 @@ export function Header({
           aria-pressed={reducedMotion}
           title={
             systemReduced
-              ? 'Animasi dikurangi mengikuti pengaturan sistem operasi Anda'
-              : 'Kurangi animasi dan efek parallax'
+              ? isCleaner
+                ? 'Reduced motion follows your OS setting'
+                : 'Animasi dikurangi mengikuti pengaturan sistem operasi Anda'
+              : isCleaner
+                ? 'Reduce motion and parallax effects'
+                : 'Kurangi animasi dan efek parallax'
           }
-          aria-label="Animasi dikurangi"
+          aria-label={isCleaner ? 'Reduced motion' : 'Animasi dikurangi'}
         >
-          <span>{reducedMotion ? 'Gerak minimal' : 'Animasi'}</span>
+          <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <circle cx="10" cy="10" r="6.5" stroke="currentColor" strokeWidth="1.5" strokeDasharray={reducedMotion ? '3 2.5' : undefined} />
+            <circle cx="10" cy="10" r="2.2" fill="currentColor" />
+          </svg>
+          <span className="header-btn-label">
+            {isCleaner
+              ? reducedMotion
+                ? 'Reduced motion'
+                : 'Motion'
+              : reducedMotion
+                ? 'Gerak minimal'
+                : 'Animasi'}
+          </span>
         </button>
 
         <button
@@ -124,7 +141,15 @@ export function Header({
           className="theme-toggle"
           onClick={onToggleTheme}
           aria-pressed={theme === 'light'}
-          aria-label={theme === 'dark' ? 'Aktifkan mode terang' : 'Aktifkan mode gelap'}
+          aria-label={
+            isCleaner
+              ? theme === 'dark'
+                ? 'Enable light mode'
+                : 'Enable dark mode'
+              : theme === 'dark'
+                ? 'Aktifkan mode terang'
+                : 'Aktifkan mode gelap'
+          }
         >
           <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
             {theme === 'dark' ? (
@@ -146,7 +171,15 @@ export function Header({
               />
             )}
           </svg>
-          <span>{theme === 'dark' ? 'Terang' : 'Gelap'}</span>
+          <span className="theme-toggle-label">
+            {isCleaner
+              ? theme === 'dark'
+                ? 'Light'
+                : 'Dark'
+              : theme === 'dark'
+                ? 'Terang'
+                : 'Gelap'}
+          </span>
         </button>
       </div>
     </header>

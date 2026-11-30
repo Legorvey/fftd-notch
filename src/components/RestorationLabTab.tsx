@@ -215,7 +215,10 @@ export function RestorationLabTab({
       }
       if (referenceInputRef.current) referenceInputRef.current.value = '';
       setCorrupted(req.image);
-      setHandoffProvenance(req.provenance);
+      setHandoffProvenance({
+        ...req.provenance,
+        transferredPeakCount: req.provenance.transferredPeakCount ?? req.centers.length,
+      });
       setPendingHandoff(null);
       void analyzeImage(req.image, req.centers);
     },
@@ -238,6 +241,7 @@ export function RestorationLabTab({
     setErrorMessage(null);
     setPendingHandoff(null);
     setHandoffProvenance(null);
+    setAutoMode(false);
     try {
       const loaded = await loadImageFromFile(file, limitResolution ? DEFAULT_MAX_DIMENSION : null);
       if (loadSeq !== sourceSeqRef.current) return;
@@ -536,8 +540,8 @@ export function RestorationLabTab({
       />
 
       {pendingHandoff ? (
-        <div className="status-banner status-banner-warn handoff-banner" role="alert">
-          <div>
+        <div className="status-banner status-banner-warning handoff-banner" role="alert">
+          <div className="handoff-banner-content">
             <span className="status-prefix">KONFIRMASI</span>
             <span>
               Citra baru dari Photo Cleaner ({pendingHandoff.image.name}, {pendingHandoff.image.width} × {pendingHandoff.image.height} px) siap dianalisis. Mengganti citra akan menghapus sesi dan referensi yang sedang terbuka di Lab.
@@ -564,14 +568,14 @@ export function RestorationLabTab({
 
       {handoffProvenance ? (
         <div className="status-banner status-banner-info handoff-banner" role="status">
-          <div>
+          <div className="handoff-banner-content">
             <span className="status-prefix">PHOTO CLEANER</span>
             <span>
               {handoffProvenance.sourcePreset === 'anti-moire'
                 ? handoffProvenance.notchType === 'butterworth'
-                  ? `Citra mentah (tanpa filter) diterima dari Photo Cleaner. Mode sebelumnya menggunakan Butterworth (orde ${handoffProvenance.butterworthOrder ?? 2}, Float32 padded FFT), sedangkan Restoration Lab menggunakan Gaussian notch-reject (Float64 unpadded FFT). Koordinat puncak dijadikan titik awal analisis Gaussian, bukan reproduksi identik.`
-                  : centers.length > 0
-                    ? `Citra mentah (tanpa filter) dan ${centers.length} puncak frekuensi dari Photo Cleaner (Gaussian Float32 padded FFT) siap dianalisis pada domain Float64 unpadded FFT.`
+                  ? `Citra mentah (tanpa filter) diterima dari Photo Cleaner (${handoffProvenance.transferredPeakCount ?? 0} puncak ditransfer). Mode sebelumnya menggunakan Butterworth (orde ${handoffProvenance.butterworthOrder ?? 2}, Float32 padded FFT), sedangkan Restoration Lab menggunakan Gaussian notch-reject (Float64 unpadded FFT). Koordinat puncak dijadikan titik awal analisis Gaussian, bukan reproduksi identik.`
+                  : (handoffProvenance.transferredPeakCount ?? 0) > 0
+                    ? `Citra mentah (tanpa filter) dan ${handoffProvenance.transferredPeakCount} puncak frekuensi dari Photo Cleaner (Gaussian Float32 padded FFT) siap dianalisis pada domain Float64 unpadded FFT.`
                     : 'Citra mentah (tanpa filter) diterima dari Photo Cleaner. Belum ada puncak periodik yang ditransfer; klik spektrum atau aktifkan Deteksi otomatis.'
                 : `Citra mentah (tanpa filter) diterima dari mode ${handoffProvenance.sourcePreset} Photo Cleaner. Karena mode tersebut bersifat spasial/non-periodik, tidak ada titik notch yang ditransfer.`}
             </span>
@@ -619,13 +623,20 @@ export function RestorationLabTab({
           <div className="source-summary-main">
             <div className="workflow-steps" aria-label="Orientasi alur kerja">
               <span className="workflow-step is-done">1 Sumber</span>
-              <span aria-hidden="true">·</span>
+              <span aria-hidden="true">→</span>
               <span className={`workflow-step${centers.length > 0 ? ' is-done' : ' is-current'}`}>
                 2 Spektrum
               </span>
-              <span aria-hidden="true">·</span>
+              <span aria-hidden="true">→</span>
               <span className={`workflow-step${output ? ' is-done' : ''}`}>3 Hasil</span>
             </div>
+            <p className="workflow-step-hint">
+              {centers.length === 0
+                ? 'Langkah berikutnya: klik puncak terang di luar pusat DC pada spektrum, atau aktifkan kandidat di panel kanan.'
+                : output
+                  ? 'Notch filter aktif. Geser pemisah perbandingan di bawah, ubah sigma, atau tambah referensi bersih untuk PSNR/SSIM.'
+                  : 'Menghitung rekonstruksi IFFT 2D...'}
+            </p>
             <div className="source-summary-meta">
               <strong className="source-filename">{corrupted.name}</strong>
               <span className="mono-value">
@@ -893,11 +904,11 @@ export function RestorationLabTab({
 
               <div>
                 <div className="field-label" style={{ marginBottom: '0.35rem' }}>
-                  <span>Kandidat puncak semi-otomatis</span>
+                  <span>Kandidat otomatis (saran — belum aktif)</span>
                   <span className="mono-value">{candidates.length} ditemukan</span>
                 </div>
                 <p className="panel-subtitle" style={{ marginTop: 0, marginBottom: '0.5rem' }}>
-                  Periksa lokasi kandidat pada spektrum sebelum mengaktifkannya; tidak semua puncak berasal dari gangguan.
+                  Kandidat ini hanya saran visual dan belum menekan spektrum. Klik chip di bawah atau titik pada spektrum untuk mengaktifkannya sebagai notch.
                 </p>
                 {candidates.length === 0 ? (
                   <p className="panel-subtitle" style={{ marginTop: 0 }}>
@@ -988,7 +999,7 @@ export function RestorationLabTab({
             <div className="status-banner status-banner-warning" role="status">
               <span className="status-prefix">INFO</span>
               <span>
-                Pilih minimal satu titik notch pada spektrum, koordinat manual, atau daftar kandidat untuk melihat hasil restorasi.
+                0 titik notch aktif berarti belum ada penekanan notch yang diterapkan (citra belum difilter). Klik puncak terang pada spektrum, masukkan koordinat manual, atau aktifkan salah satu kandidat saran di atas.
               </span>
             </div>
           ) : null}

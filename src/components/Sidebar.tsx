@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject 
 import * as Dialog from '@radix-ui/react-dialog';
 import { motion } from 'motion/react';
 import { MOTION_SPRING } from '../motion/tokens';
-import type { LabTab, WorkspaceId } from '../utils/navigation';
+import type { LabTab } from '../utils/navigation';
 
 export type ActiveTab = LabTab;
 export type ThemeMode = 'dark' | 'light';
@@ -11,7 +11,6 @@ export type QuickSampleKind = 'camera_periodic' | 'boy_noisy';
 interface SidebarProps {
   activeTab: LabTab;
   onSelectTab: (tab: LabTab) => void;
-  onSelectWorkspace?: (workspace: WorkspaceId) => void;
   onQuickSample: (sample: QuickSampleKind) => void;
   collapsed: boolean;
   onToggleCollapse: () => void;
@@ -86,7 +85,6 @@ function NavIcon({ id }: { id: LabTab }) {
 interface SidebarContentProps {
   activeTab: LabTab;
   onSelectTab: (tab: LabTab) => void;
-  onSelectWorkspace?: (workspace: WorkspaceId) => void;
   onQuickSample: (sample: QuickSampleKind) => void;
   collapsed: boolean;
   onToggleCollapse: () => void;
@@ -102,7 +100,6 @@ interface SidebarContentProps {
 function SidebarContent({
   activeTab,
   onSelectTab,
-  onSelectWorkspace,
   onQuickSample,
   collapsed,
   onToggleCollapse,
@@ -231,36 +228,6 @@ function SidebarContent({
       ) : null}
 
       <div className="sidebar-scroll">
-        {isDrawer && onSelectWorkspace ? (
-          <div className="sidebar-group">
-            <div className="sidebar-group-label">Pengalaman</div>
-            <div className="drawer-workspace-switch">
-              <button
-                type="button"
-                className="btn btn-compact btn-toggle"
-                aria-pressed="true"
-                onClick={() => {
-                  onSelectWorkspace('lab');
-                  onCloseMobile();
-                }}
-              >
-                Restoration Lab
-              </button>
-              <button
-                type="button"
-                className="btn btn-compact btn-toggle"
-                aria-pressed="false"
-                onClick={() => {
-                  onSelectWorkspace('cleaner');
-                  onCloseMobile();
-                }}
-              >
-                Photo Cleaner
-              </button>
-            </div>
-          </div>
-        ) : null}
-
         <div className="sidebar-group">
           {!isCompact ? <div className="sidebar-group-label">Ruang Kerja</div> : null}
           <nav aria-label={isDrawer ? 'Menu navigasi mobile' : 'Menu utama laboratorium'}>
@@ -428,7 +395,6 @@ function SidebarContent({
 export function Sidebar({
   activeTab,
   onSelectTab,
-  onSelectWorkspace,
   onQuickSample,
   collapsed,
   onToggleCollapse,
@@ -509,7 +475,6 @@ export function Sidebar({
             <SidebarContent
               activeTab={activeTab}
               onSelectTab={onSelectTab}
-              onSelectWorkspace={onSelectWorkspace}
               onQuickSample={onQuickSample}
               collapsed={false}
               onToggleCollapse={onToggleCollapse}

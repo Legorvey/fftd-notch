@@ -515,7 +515,24 @@ export function processWorkerRequest(req: WorkerRequest): WorkerResponse {
         if (u !== 0) components.push({ u, v: 0, amplitude, phase: 0 });
         if (v !== 0) components.push({ u: 0, v, amplitude, phase: 0 });
         if (components.length === 0) {
-          components.push({ u: defaultU, v: 0, amplitude, phase: 0 });
+          const { spectrum } = fftSpectrum(req.clean, req.width, req.height);
+          const ones = new Float64Array(req.width * req.height);
+          ones.fill(1.0);
+          return {
+            id: reqId,
+            type: 'processCameraFrameResult',
+            status: 'no_peak',
+            message:
+              'Frekuensi u=0 dan v=0: tidak ada gangguan sinusoid yang ditambahkan. Naikkan nilai u atau v di atas 0 untuk menjalankan simulasi.',
+            working: new Float64Array(req.clean),
+            restored: new Float64Array(req.clean),
+            blurred: null,
+            spectrum,
+            filteredSpectrum: new Float64Array(spectrum),
+            mask: ones,
+            centers: [],
+            metrics: null,
+          };
         }
 
         const { noisy } = addPeriodicNoise(req.clean, req.width, req.height, components);
@@ -540,7 +557,7 @@ export function processWorkerRequest(req: WorkerRequest): WorkerResponse {
           id: reqId,
           type: 'processCameraFrameResult',
           status: 'simulated',
-          message: 'Dua sinusoid sintetis telah ditambahkan dan ditekan pada frekuensi yang diketahui.',
+          message: `${components.length} sinusoid sintetis telah ditambahkan dan ditekan pada frekuensi yang diketahui.`,
           working: noisy,
           restored,
           blurred,

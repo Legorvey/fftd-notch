@@ -1,3 +1,4 @@
+import { nextPowerOfTwo } from '../dsp/live/fft32';
 import { symmetricCenter } from '../dsp/notch';
 import type { Point2D } from '../dsp/types';
 import type { ButterworthOrder, LivePreset, NormalizedPeak, NotchFilterType } from '../dsp/live/types';
@@ -12,6 +13,20 @@ export interface LabHandoffProvenance {
   liveNotchSigma?: number;
   liveFftSize?: { width: number; height: number };
   peaksLocked?: boolean;
+  transferredPeakCount?: number;
+}
+
+export function computePaddedFftSize(
+  activeW: number,
+  activeH: number,
+  maxPow2 = 1024,
+): { width: number; height: number } {
+  const safeW = Math.max(8, Math.round(Number.isFinite(activeW) ? activeW : 8));
+  const safeH = Math.max(8, Math.round(Number.isFinite(activeH) ? activeH : 8));
+  return {
+    width: Math.min(maxPow2, nextPowerOfTwo(safeW)),
+    height: Math.min(maxPow2, nextPowerOfTwo(safeH)),
+  };
 }
 
 export interface LabHandoffData {

@@ -86,7 +86,7 @@ export function LabIntroShowcase({
             <button type="button" className="intro-link-btn" onClick={onOpenGuide}>
               Bagaimana cara kerjanya?
             </button>
-            <span className="intro-trust">Gambar diproses di perangkat Anda.</span>
+            <span className="intro-trust">Alur: 1. Sumber → 2. Spektrum FFT → 3. Hasil &amp; Metrik · 100% lokal</span>
           </div>
         </motion.div>
 
@@ -172,7 +172,10 @@ export function LabIntroShowcase({
             className="sample-card-thumb"
           />
           <div className="sample-card-body">
-            <span className="sample-card-title">Camera + gangguan periodik</span>
+            <span className="sample-card-title">
+              Camera + gangguan periodik{' '}
+              <span className="sample-card-badge">Contoh terpandu</span>
+            </span>
             <span className="sample-card-desc">
               Contoh terkontrol 512 × 512 dengan referensi bersih untuk menghitung PSNR dan SSIM.
             </span>

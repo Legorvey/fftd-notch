@@ -3,6 +3,7 @@ import { Component, type ErrorInfo, type ReactNode } from 'react';
 interface Props {
   children: ReactNode;
   inline?: boolean;
+  locale?: 'id' | 'en';
 }
 
 interface State {
@@ -14,10 +15,9 @@ export class ErrorBoundary extends Component<Props, State> {
   state: State = { hasError: false, message: '' };
 
   static getDerivedStateFromError(error: Error): State {
-    const fallback = 'Terjadi kesalahan saat menampilkan komponen. Coba muat ulang tampilan.';
     return {
       hasError: true,
-      message: import.meta.env.DEV && error.message ? error.message : fallback,
+      message: import.meta.env.DEV && error.message ? error.message : '',
     };
   }
 
@@ -31,14 +31,22 @@ export class ErrorBoundary extends Component<Props, State> {
 
   render() {
     if (this.state.hasError) {
+      const isEn = this.props.locale === 'en';
+      const displayMsg =
+        this.state.message ||
+        (isEn
+          ? 'An error occurred while rendering this view. Try reloading.'
+          : 'Terjadi kesalahan saat menampilkan komponen. Coba muat ulang tampilan.');
       const content = (
         <div className="status-banner status-banner-error" role="alert">
-          <span className="status-prefix">GALAT</span>
+          <span className="status-prefix">{isEn ? 'ERROR' : 'GALAT'}</span>
           <div>
-            <strong>Aplikasi mengalami kesalahan tampilan.</strong>
-            <p style={{ margin: '0.35rem 0 0.75rem' }}>{this.state.message}</p>
+            <strong>
+              {isEn ? 'Something went wrong in this view.' : 'Aplikasi mengalami kesalahan tampilan.'}
+            </strong>
+            <p style={{ margin: '0.35rem 0 0.75rem' }}>{displayMsg}</p>
             <button type="button" className="btn btn-primary" onClick={this.handleReset}>
-              Muat ulang tampilan
+              {isEn ? 'Reload view' : 'Muat ulang tampilan'}
             </button>
           </div>
         </div>
