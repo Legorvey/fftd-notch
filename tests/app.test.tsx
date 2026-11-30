@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App } from '../src/App';
-import { CameraTab } from '../src/components/CameraTab';
+import { CameraSimulationTab as CameraTab } from '../src/components/CameraSimulationTab';
 import { ErrorBoundary } from '../src/components/ErrorBoundary';
 import { MetricsTable } from '../src/components/MetricsTable';
 import { RestorationLabTab } from '../src/components/RestorationLabTab';

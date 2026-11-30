@@ -8,7 +8,7 @@ import { useMotionPreferences } from './motion/useMotionPreferences';
 import { useScopedSmoothScroll } from './motion/useScopedSmoothScroll';
 
 const CameraTab = lazy(() =>
-  import('./components/CameraTab').then((m) => ({ default: m.CameraTab })),
+  import('./components/CameraSimulationTab').then((m) => ({ default: m.CameraSimulationTab })),
 );
 const SyntheticExperimentTab = lazy(() =>
   import('./components/SyntheticExperimentTab').then((m) => ({

@@ -36,7 +36,7 @@ interface CameraTabProps {
   isActive?: boolean;
 }
 
-export function CameraTab({ isActive = true }: CameraTabProps) {
+export function CameraSimulationTab({ isActive = true }: CameraTabProps) {
   const [mode, setMode] = useState<'real' | 'simulation'>('real');
   const [notchSigma, setNotchSigma] = useState(1.2);
   const [captured, setCaptured] = useState<LoadedImageResult | null>(null);
