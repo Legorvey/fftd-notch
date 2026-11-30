@@ -62,6 +62,7 @@ export type LiveWorkerRequest =
       height: number;
       rgbaBuffer: ArrayBuffer;
       config: LiveFilterConfig;
+      includeSpatialSpectrum?: boolean;
     }
   | {
       type: 'resetTracker';

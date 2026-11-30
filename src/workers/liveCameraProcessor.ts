@@ -395,7 +395,7 @@ export class LiveCameraEngine {
           rgba,
           req.config,
           true,
-          false,
+          Boolean(req.includeSpatialSpectrum),
           true,
         );
         return {

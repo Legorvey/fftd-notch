@@ -48,7 +48,11 @@ export class LiveCameraClient {
         return null;
       }
 
-      this.worker.onmessage = (event: MessageEvent<LiveWorkerResponse>) => {
+      const workerGen = this.generation;
+      const worker = this.worker;
+
+      worker.onmessage = (event: MessageEvent<LiveWorkerResponse>) => {
+        if (workerGen !== this.generation || worker !== this.worker) return;
         const res = event.data;
         if (res.type === 'frameResult') {
           this.frameInFlight = false;
@@ -69,7 +73,8 @@ export class LiveCameraClient {
         }
       };
 
-      this.worker.onerror = (event) => {
+      worker.onerror = (event) => {
+        if (workerGen !== this.generation || worker !== this.worker) return;
         this.frameInFlight = false;
         const msg = event.message || 'Live camera worker crashed.';
         this.rejectAllCaptures(new Error(msg));
@@ -129,13 +134,21 @@ export class LiveCameraClient {
     height: number;
     rgbaBuffer: ArrayBuffer;
     config: LiveFilterConfig;
+    includeSpatialSpectrum?: boolean;
   }): Promise<Extract<LiveWorkerResponse, { type: 'captureResult' }>> {
     const captureId = this.nextCaptureId++;
+    const gen = this.generation;
     const worker = this.getWorker();
     if (!worker) {
       const { LiveCameraEngine } = await import('./liveCameraProcessor');
+      if (gen !== this.generation) {
+        throw new Error('Live worker stopped.');
+      }
       const fallback = new LiveCameraEngine();
       const res = fallback.handleRequest({ type: 'processCapture', captureId, ...params });
+      if (gen !== this.generation) {
+        throw new Error('Live worker stopped.');
+      }
       if (res?.type === 'captureResult') return res;
       throw new Error(res?.type === 'error' ? res.message : 'Capture processing failed.');
     }

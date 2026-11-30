@@ -313,7 +313,7 @@ function AnalyzerBody({
             checked={includeSpatialSpectrum}
             onChange={(e) => onToggleSpatialSpectrum(e.target.checked)}
           />
-          <span>Show 2D FFT spectrum (uses more battery)</span>
+          <span>Show 2D FFT spectrum &amp; radial energy (uses extra compute)</span>
         </label>
       ) : null}
 

@@ -19,10 +19,20 @@ import type {
   NotchFilterType,
 } from '../dsp/live/types';
 import {
+  computePaddedFftSize,
   mapLiveSigmaToLab,
   peaksToLabCenters,
   type LabHandoffData,
 } from '../utils/handoff';
+import {
+  attachAndVerifyVideoStream,
+  classifyCameraError,
+  requestCameraStream,
+  stopMediaStream,
+  subscribeTrackEnded,
+  type CameraErrorInfo,
+  type CameraLifecycleState,
+} from '../utils/camera';
 import {
   captureRgbaFromVideo,
   fitEvenDimensions,
@@ -38,8 +48,6 @@ interface PhotoCleanerWorkspaceProps {
   onOpenGuide?: () => void;
   onOpenExperiment?: () => void;
 }
-
-type CameraLifecycleState = 'idle' | 'requesting' | 'ready' | 'denied' | 'unavailable';
 
 interface CapturedFrameState {
   width: number;
@@ -62,11 +70,27 @@ const MAX_CAPTURE_DIM = 1024;
 const DIAG_INTERVAL_MS = 140;
 const HUD_INTERVAL_MS = 180;
 
-const PRESET_OPTIONS: ReadonlyArray<{ id: LivePreset; label: string }> = [
-  { id: 'low-light', label: 'Low Light' },
-  { id: 'anti-moire', label: 'Anti-Moiré' },
-  { id: 'impulse', label: 'Despeckle' },
-  { id: 'original', label: 'Original' },
+const PRESET_OPTIONS: ReadonlyArray<{ id: LivePreset; label: string; desc: string }> = [
+  {
+    id: 'low-light',
+    label: 'Low Light',
+    desc: 'Reduces grainy shadow noise and lifts dark tones in color.',
+  },
+  {
+    id: 'anti-moire',
+    label: 'Anti-Moiré',
+    desc: 'Removes repeating screen stripes or periodic grids. Produces little change when no repeating pattern is present.',
+  },
+  {
+    id: 'impulse',
+    label: 'Despeckle',
+    desc: 'Suppresses isolated bright/dark hot pixels and salt-and-pepper dots.',
+  },
+  {
+    id: 'original',
+    label: 'Original',
+    desc: 'Shows the unprocessed color image for direct comparison.',
+  },
 ];
 
 function readSavedProfile(): LivePerfProfile {
@@ -142,7 +166,8 @@ export function PhotoCleanerWorkspace({
   const [captured, setCaptured] = useState<CapturedFrameState | null>(null);
   const [capturing, setCapturing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraError, setCameraError] = useState<CameraErrorInfo | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const workCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -151,6 +176,7 @@ export function PhotoCleanerWorkspace({
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
 
   const streamRef = useRef<MediaStream | null>(null);
+  const trackEndedCleanupRef = useRef<(() => void) | null>(null);
   const clientRef = useRef<LiveCameraClient | null>(null);
   const rafRef = useRef<number | null>(null);
   const isActiveRef = useRef(isActive);
@@ -261,12 +287,21 @@ export function PhotoCleanerWorkspace({
           }
         },
         (message) => {
-          setCameraError(message);
+          if (!isActiveRef.current) return;
+          setActionError(message);
         },
       );
       clientRef.current = client;
     }
     return clientRef.current;
+  }, []);
+
+  const resetSpectralState = useCallback((clearLock = true) => {
+    latestPeaksRef.current = [];
+    setLivePeakCount(0);
+    setDiagnostics(null);
+    if (clearLock) setLockedPeaks(null);
+    clientRef.current?.resetTracker();
   }, []);
 
   const stopLoop = useCallback(() => {
@@ -276,49 +311,71 @@ export function PhotoCleanerWorkspace({
     }
   }, []);
 
-  const stopStream = useCallback(() => {
-    permissionSeqRef.current++;
-    stopLoop();
-    if (reprocessTimerRef.current !== null) {
-      window.clearTimeout(reprocessTimerRef.current);
-      reprocessTimerRef.current = null;
-    }
-    if (streamRef.current) {
-      for (const track of streamRef.current.getTracks()) {
-        track.stop();
+  const stopStream = useCallback(
+    (options?: { cancelWork?: boolean; preserveFailed?: boolean }) => {
+      permissionSeqRef.current++;
+      if (options?.cancelWork) {
+        uploadSeqRef.current++;
+        captureSeqRef.current++;
+        setCapturing(false);
       }
-      streamRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-    if (workCanvasRef.current) {
-      workCanvasRef.current.width = 0;
-      workCanvasRef.current.height = 0;
-      workCanvasRef.current = null;
-    }
-    clientRef.current?.dispose();
-    clientRef.current = null;
-    emaFpsRef.current = null;
-    lastFrameDoneMsRef.current = 0;
-    setLiveFps(null);
-    setCameraState((prev) => (prev === 'ready' || prev === 'requesting' ? 'idle' : prev));
-  }, [stopLoop]);
+      stopLoop();
+      if (reprocessTimerRef.current !== null) {
+        window.clearTimeout(reprocessTimerRef.current);
+        reprocessTimerRef.current = null;
+      }
+      trackEndedCleanupRef.current?.();
+      trackEndedCleanupRef.current = null;
+
+      const hadActiveStream =
+        streamRef.current !== null || Boolean(videoRef.current?.srcObject);
+      if (hadActiveStream) {
+        setCameraState((prev) =>
+          prev === 'active' || prev === 'starting' || prev === 'requesting' ? 'stopping' : prev,
+        );
+      }
+      if (streamRef.current) {
+        stopMediaStream(streamRef.current);
+        streamRef.current = null;
+      }
+      if (videoRef.current) {
+        videoRef.current.srcObject = null;
+      }
+      if (workCanvasRef.current) {
+        workCanvasRef.current.width = 0;
+        workCanvasRef.current.height = 0;
+        workCanvasRef.current = null;
+      }
+      clientRef.current?.dispose();
+      clientRef.current = null;
+      emaFpsRef.current = null;
+      lastFrameDoneMsRef.current = 0;
+      setLiveFps(null);
+      setCameraState((prev) => {
+        if (options?.preserveFailed && prev === 'failed') return 'failed';
+        if (prev === 'active' || prev === 'starting' || prev === 'requesting' || prev === 'stopping') {
+          return 'idle';
+        }
+        return prev;
+      });
+    },
+    [stopLoop],
+  );
 
   useEffect(() => {
     if (!isActive) {
-      stopStream();
+      stopStream({ cancelWork: true, preserveFailed: true });
     }
   }, [isActive, stopStream]);
 
   useEffect(() => {
     const onVisibility = () => {
-      if (document.hidden) stopStream();
+      if (document.hidden) stopStream({ cancelWork: true, preserveFailed: true });
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
-      stopStream();
+      stopStream({ cancelWork: true });
     };
   }, [stopStream]);
 
@@ -354,7 +411,7 @@ export function PhotoCleanerWorkspace({
 
   // Live requestAnimationFrame loop with worker drop-frame guard.
   useEffect(() => {
-    if (cameraState !== 'ready' || captured !== null || !isActive) {
+    if (cameraState !== 'active' || captured !== null || !isActive) {
       stopLoop();
       return;
     }
@@ -425,68 +482,96 @@ export function PhotoCleanerWorkspace({
   const startCameraWithFacing = useCallback(
     async (targetFacing: 'environment' | 'user') => {
       setCameraError(null);
-      if (typeof window !== 'undefined' && window.isSecureContext === false) {
-        setCameraState('unavailable');
-        setCameraError(
-          'Live camera requires a secure HTTPS or localhost connection. Upload a photo instead.',
-        );
-        return;
-      }
-      if (!navigator.mediaDevices?.getUserMedia) {
-        setCameraState('unavailable');
-        setCameraError('Camera access is not supported in this browser. Upload a photo instead.');
-        return;
-      }
+      setActionError(null);
+      resetSpectralState(true);
 
-      // Stop any active tracks before switching cameras.
+      trackEndedCleanupRef.current?.();
+      trackEndedCleanupRef.current = null;
       if (streamRef.current) {
-        for (const track of streamRef.current.getTracks()) track.stop();
+        stopMediaStream(streamRef.current);
         streamRef.current = null;
+      }
+      if (videoRef.current) {
+        videoRef.current.srcObject = null;
       }
 
       const reqSeq = ++permissionSeqRef.current;
-      setCameraState('requesting');
-      try {
-        let stream: MediaStream;
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: targetFacing, width: { ideal: 1024 }, height: { ideal: 768 } },
-            audio: false,
-          });
-        } catch (err) {
-          const errName = err instanceof Error ? err.name : '';
-          if (errName === 'OverconstrainedError' || errName === 'ConstraintNotSatisfiedError') {
-            stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-          } else {
-            throw err;
-          }
-        }
+      const isCancelled = () =>
+        !isActiveRef.current || reqSeq !== permissionSeqRef.current || document.hidden;
 
-        if (!isActiveRef.current || reqSeq !== permissionSeqRef.current || document.hidden) {
-          for (const track of stream.getTracks()) track.stop();
+      setCameraState('requesting');
+      let acquiredStream: MediaStream | null = null;
+      try {
+        const { stream } = await requestCameraStream({
+          facingMode: targetFacing,
+          idealWidth: 1024,
+          idealHeight: 768,
+        });
+        acquiredStream = stream;
+
+        if (isCancelled()) {
+          stopMediaStream(stream);
           return;
         }
 
+        setCameraState('starting');
         streamRef.current = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play();
+
+        const video = videoRef.current;
+        if (!video) {
+          stopMediaStream(stream);
+          if (streamRef.current === stream) streamRef.current = null;
+          throw new Error('Video element is unavailable.');
         }
+
+        await attachAndVerifyVideoStream(video, stream, isCancelled);
+
+        if (isCancelled()) {
+          stopMediaStream(stream);
+          if (streamRef.current === stream) streamRef.current = null;
+          if (video.srcObject === stream) video.srcObject = null;
+          return;
+        }
+
+        trackEndedCleanupRef.current = subscribeTrackEnded(stream, (label) => {
+          if (reqSeq !== permissionSeqRef.current || !isActiveRef.current) return;
+          stopLoop();
+          if (streamRef.current === stream) {
+            stopMediaStream(stream);
+            streamRef.current = null;
+          }
+          if (videoRef.current?.srcObject === stream) {
+            videoRef.current.srcObject = null;
+          }
+          setLiveFps(null);
+          setCameraState('failed');
+          setCameraError(
+            classifyCameraError(
+              {
+                name: 'TrackEndedError',
+                message: `Camera track (${label}) ended unexpectedly.`,
+              },
+              'en',
+            ),
+          );
+        });
+
         setCaptured(null);
-        setCameraState('ready');
+        setCameraState('active');
       } catch (err) {
-        if (reqSeq !== permissionSeqRef.current) return;
-        const name = err instanceof Error ? err.name : '';
-        if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-          setCameraState('unavailable');
-          setCameraError('No camera device found. Upload a photo to process it locally.');
-        } else {
-          setCameraState('denied');
-          setCameraError('Camera permission was denied or the device is busy. Upload a photo instead.');
+        if (acquiredStream) {
+          stopMediaStream(acquiredStream);
+          if (streamRef.current === acquiredStream) streamRef.current = null;
+          if (videoRef.current?.srcObject === acquiredStream) {
+            videoRef.current.srcObject = null;
+          }
         }
+        if (reqSeq !== permissionSeqRef.current || !isActiveRef.current) return;
+        setCameraState('failed');
+        setCameraError(classifyCameraError(err, 'en'));
       }
     },
-    [],
+    [resetSpectralState, stopLoop],
   );
 
   const handleStartCamera = () => {
@@ -496,7 +581,7 @@ export function PhotoCleanerWorkspace({
   const handleFlipCamera = () => {
     const next = facingMode === 'environment' ? 'user' : 'environment';
     setFacingMode(next);
-    if (cameraState === 'ready') {
+    if (cameraState === 'active') {
       void startCameraWithFacing(next);
     }
   };
@@ -512,14 +597,16 @@ export function PhotoCleanerWorkspace({
       sourceKind: 'captured-still' | 'uploaded-photo',
       sourceName: string,
       cfg: LiveFilterConfig,
+      includeSpatial: boolean,
     ) => {
+      if (!isActiveRef.current) return;
       if (reprocessTimerRef.current !== null) {
         window.clearTimeout(reprocessTimerRef.current);
         reprocessTimerRef.current = null;
       }
       const seq = ++captureSeqRef.current;
       setCapturing(true);
-      setCameraError(null);
+      setActionError(null);
       try {
         const client = ensureClient();
         const copy = new Uint8ClampedArray(rawRgba.length);
@@ -529,8 +616,9 @@ export function PhotoCleanerWorkspace({
           height,
           rgbaBuffer: copy.buffer,
           config: cfg,
+          includeSpatialSpectrum: includeSpatial,
         });
-        if (seq !== captureSeqRef.current) return;
+        if (!isActiveRef.current || seq !== captureSeqRef.current) return;
         const restoredRgba = new Uint8ClampedArray(res.rgbaBuffer);
         latestPeaksRef.current = res.activePeaks;
         setDiagnostics(res.diagnostics);
@@ -552,8 +640,8 @@ export function PhotoCleanerWorkspace({
           processedPreset: cfg.preset,
         });
       } catch (err) {
-        if (seq !== captureSeqRef.current) return;
-        setCameraError(err instanceof Error ? err.message : 'Failed to process captured frame.');
+        if (!isActiveRef.current || seq !== captureSeqRef.current) return;
+        setActionError(err instanceof Error ? err.message : 'Failed to process captured frame.');
       } finally {
         if (seq === captureSeqRef.current) setCapturing(false);
       }
@@ -592,12 +680,13 @@ export function PhotoCleanerWorkspace({
 
   useEffect(() => {
     const still = capturedRawRef.current;
-    if (!still) return;
+    if (!still || !isActive) return;
     if (reprocessTimerRef.current !== null) {
       window.clearTimeout(reprocessTimerRef.current);
     }
     reprocessTimerRef.current = window.setTimeout(() => {
       reprocessTimerRef.current = null;
+      if (!isActiveRef.current) return;
       const latestStill = capturedRawRef.current;
       if (!latestStill) return;
       void runStillProcess(
@@ -619,6 +708,7 @@ export function PhotoCleanerWorkspace({
           toneBoost,
           lockedPeaks,
         },
+        includeSpatialSpectrum,
       );
     }, 90);
     return () => {
@@ -627,16 +717,30 @@ export function PhotoCleanerWorkspace({
         reprocessTimerRef.current = null;
       }
     };
-  }, [preset, notchType, butterworthOrder, notchSigma, zThresh, wienerGain, toneBoost, lockedPeaks, runStillProcess]);
+  }, [
+    isActive,
+    preset,
+    notchType,
+    butterworthOrder,
+    notchSigma,
+    zThresh,
+    wienerGain,
+    toneBoost,
+    lockedPeaks,
+    includeSpatialSpectrum,
+    runStillProcess,
+  ]);
 
   const handleCapture = async () => {
+    if (!isActiveRef.current) return;
     const video = videoRef.current;
-    if (!video || video.videoWidth < 16 || video.videoHeight < 16) {
-      setCameraError('Video stream is not ready to capture.');
+    if (!video || video.readyState < 2 || video.videoWidth < 16 || video.videoHeight < 16) {
+      setActionError('Video stream is not ready to capture.');
       return;
     }
     try {
-      const frame = captureRgbaFromVideo(video, MAX_CAPTURE_DIM, 'camera_capture.png');
+      const frame = captureRgbaFromVideo(video, MAX_CAPTURE_DIM, 'camera_capture.png', 'en');
+      if (!isActiveRef.current) return;
       await runStillProcess(
         frame.rgba,
         frame.width,
@@ -647,24 +751,29 @@ export function PhotoCleanerWorkspace({
         'captured-still',
         frame.name,
         configRef.current,
+        includeSpatialSpectrumRef.current,
       );
     } catch (err) {
-      setCameraError(err instanceof Error ? err.message : 'Failed to capture frame.');
+      if (!isActiveRef.current) return;
+      setActionError(err instanceof Error ? err.message : 'Failed to capture frame.');
     }
   };
 
   const handleUploadFile = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
+    if (!file || !isActiveRef.current) return;
     const seq = ++uploadSeqRef.current;
     setCameraError(null);
+    setActionError(null);
+    resetSpectralState(true);
     try {
       const decoded = await loadRgbaImageFromFile(file, MAX_CAPTURE_DIM, {
         evenDimensions: true,
         minDimension: 8,
+        locale: 'en',
       });
-      if (seq !== uploadSeqRef.current) return;
+      if (!isActiveRef.current || seq !== uploadSeqRef.current) return;
       await runStillProcess(
         decoded.rgba,
         decoded.width,
@@ -675,10 +784,11 @@ export function PhotoCleanerWorkspace({
         'uploaded-photo',
         decoded.name,
         configRef.current,
+        includeSpatialSpectrumRef.current,
       );
     } catch (err) {
-      if (seq !== uploadSeqRef.current) return;
-      setCameraError(err instanceof Error ? err.message : 'Failed to load photo.');
+      if (!isActiveRef.current || seq !== uploadSeqRef.current) return;
+      setActionError(err instanceof Error ? err.message : 'Failed to load photo.');
     }
   };
 
@@ -719,7 +829,7 @@ export function PhotoCleanerWorkspace({
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (err) {
       if (err instanceof Error && err.name !== 'AbortError') {
-        setCameraError(err.message);
+        setActionError(err.message);
       }
     } finally {
       setSaving(false);
@@ -736,16 +846,23 @@ export function PhotoCleanerWorkspace({
         ? lockedPeaks ?? (captured.processedPreset === 'anti-moire' ? captured.peaks : [])
         : [];
       const centers = isPeriodicMode ? peaksToLabCenters(peaks, captured.width, captured.height) : [];
+      const expectedFft = computePaddedFftSize(captured.width, captured.height, 1024);
+      const diagW = captured.diagnostics.fftW;
+      const diagH = captured.diagnostics.fftH;
+      const liveFftSize =
+        diagW === expectedFft.width && diagH === expectedFft.height
+          ? { width: diagW, height: diagH }
+          : expectedFft;
       const suggestedNotchSigma = isPeriodicMode
         ? mapLiveSigmaToLab(
             notchSigma,
             captured.width,
             captured.height,
-            captured.diagnostics.fftW,
-            captured.diagnostics.fftH,
+            liveFftSize.width,
+            liveFftSize.height,
           )
         : null;
-      stopStream();
+      stopStream({ cancelWork: true });
       setAnalyzerOpen(false);
       onSendToLab({
         image: {
@@ -764,8 +881,9 @@ export function PhotoCleanerWorkspace({
           notchType: isPeriodicMode ? notchType : undefined,
           butterworthOrder: isPeriodicMode && notchType === 'butterworth' ? butterworthOrder : undefined,
           liveNotchSigma: isPeriodicMode ? notchSigma : undefined,
-          liveFftSize: { width: captured.diagnostics.fftW, height: captured.diagnostics.fftH },
+          liveFftSize: isPeriodicMode ? liveFftSize : undefined,
           peaksLocked: isPeriodicMode ? lockedPeaks !== null : undefined,
+          transferredPeakCount: centers.length,
         },
       });
       return;
@@ -773,18 +891,23 @@ export function PhotoCleanerWorkspace({
 
     const video = videoRef.current;
     if (!video || video.videoWidth < 16 || video.videoHeight < 16) return;
-    const frame = captureRgbaFromVideo(video, MAX_CAPTURE_DIM, 'frozen_camera.png');
+    const frame = captureRgbaFromVideo(video, MAX_CAPTURE_DIM, 'frozen_camera.png', 'en');
     const gray = normalizeGrayscaleFromRGBA(frame.rgba, frame.width, frame.height);
     const peaks = isPeriodicMode ? lockedPeaks ?? latestPeaksRef.current : [];
     const centers = isPeriodicMode ? peaksToLabCenters(peaks, frame.width, frame.height) : [];
-    const liveFftSize = diagnostics
-      ? { width: diagnostics.fftW, height: diagnostics.fftH }
-      : { width: perfProfile.resolution, height: perfProfile.resolution };
+    const liveActive = fitEvenDimensions(video.videoWidth, video.videoHeight, perfProfile.resolution);
+    const liveFftSize = computePaddedFftSize(liveActive.width, liveActive.height, 256);
     const suggestedNotchSigma = isPeriodicMode
-      ? mapLiveSigmaToLab(notchSigma, displayWidth, displayHeight, liveFftSize.width, liveFftSize.height)
+      ? mapLiveSigmaToLab(
+          notchSigma,
+          liveActive.width,
+          liveActive.height,
+          liveFftSize.width,
+          liveFftSize.height,
+        )
       : null;
 
-    stopStream();
+    stopStream({ cancelWork: true });
     setAnalyzerOpen(false);
     onSendToLab({
       image: {
@@ -803,13 +926,15 @@ export function PhotoCleanerWorkspace({
         notchType: isPeriodicMode ? notchType : undefined,
         butterworthOrder: isPeriodicMode && notchType === 'butterworth' ? butterworthOrder : undefined,
         liveNotchSigma: isPeriodicMode ? notchSigma : undefined,
-        liveFftSize,
+        liveFftSize: isPeriodicMode ? liveFftSize : undefined,
         peaksLocked: isPeriodicMode ? lockedPeaks !== null : undefined,
+        transferredPeakCount: centers.length,
       },
     });
   };
 
-  const streamActive = cameraState === 'ready';
+  const streamActive = cameraState === 'active';
+  const cameraBusy = cameraState === 'requesting' || cameraState === 'starting' || cameraState === 'stopping';
   const showingVisual = streamActive || captured !== null;
   const canShareFiles =
     typeof navigator !== 'undefined' && typeof navigator.share === 'function';
@@ -829,10 +954,21 @@ export function PhotoCleanerWorkspace({
   const statusText = capturing
     ? 'WORKING...'
     : captured
-      ? `PHOTO ${captured.width}x${captured.height}${captured.wasResized ? ` (from ${captured.originalWidth}x${captured.originalHeight})` : ''}${moireSuffix}`
+      ? `PHOTO ${captured.width}x${captured.height}${moireSuffix}`
       : streamActive
-        ? `LIVE ${perfProfile.resolution}px · ${liveFps !== null ? `${liveFps.toFixed(0)} fps` : '--'} / ${perfProfile.maxFps} cap${moireSuffix}`
-        : 'READY';
+        ? `LIVE ${perfProfile.resolution}px · ${liveFps !== null ? `${liveFps.toFixed(0)} fps` : `${perfProfile.maxFps} cap`}${moireSuffix}`
+        : cameraState === 'requesting'
+          ? 'REQUESTING...'
+          : cameraState === 'starting'
+            ? 'STARTING...'
+            : cameraState === 'stopping'
+              ? 'STOPPING...'
+              : cameraState === 'failed'
+                ? 'CAMERA FAILED'
+                : 'READY';
+
+  const activePresetMeta =
+    PRESET_OPTIONS.find((item) => item.id === preset) ?? PRESET_OPTIONS[0]!;
 
   const showNoMoireNotice =
     captured !== null &&
@@ -848,10 +984,17 @@ export function PhotoCleanerWorkspace({
       aria-label="Photo Cleaner"
       className="camera-workspace"
     >
-      <h2 className="sr-only">Photo Cleaner</h2>
+      <div className="cleaner-intro">
+        <div>
+          <h2 className="cleaner-title">Photo Cleaner</h2>
+          <p className="cleaner-subtitle">
+            Clean camera feeds or uploaded photos locally in your browser — choose a preset for low-light grain, moiré lines, or hot-pixel dots.
+          </p>
+        </div>
+      </div>
 
-      {/* Hidden native video decoder element (playsInline + muted required for iOS Safari) */}
-      <video ref={videoRef} playsInline muted className="sr-only" aria-hidden="true" />
+      {/* Offscreen native video decoder element (autoPlay + playsInline + muted for cross-browser readiness) */}
+      <video ref={videoRef} autoPlay playsInline muted className="camera-video-decoder" aria-hidden="true" />
 
       <input
         ref={uploadInputRef}
@@ -864,15 +1007,14 @@ export function PhotoCleanerWorkspace({
 
       <div className={`camera-layout${analyzerOpen && isDesktop ? ' has-analyzer' : ''}`}>
         <div className="camera-primary-col">
-          {/* Camera-first viewport */}
+          {/* Camera-first viewport with dedicated non-overlapping HUD bar */}
           <div className="camera-viewport-shell">
-            {/* Minimal top HUD bar over viewfinder */}
-            <div className="camera-top-overlay">
+            <div className="camera-hud-bar">
               <span className="camera-status-pill" role="status" aria-live="polite">
                 {streamActive && !captured ? (
                   <span className="camera-live-dot" aria-hidden="true" />
                 ) : null}
-                <span>{statusText}</span>
+                <span className="camera-status-text">{statusText}</span>
               </span>
 
               <div className="camera-top-actions">
@@ -900,7 +1042,8 @@ export function PhotoCleanerWorkspace({
                   <button
                     type="button"
                     className="camera-scrim-btn"
-                    onClick={stopStream}
+                    onClick={() => stopStream({ cancelWork: true })}
+                    aria-label="Stop Camera"
                   >
                     Stop Camera
                   </button>
@@ -919,37 +1062,93 @@ export function PhotoCleanerWorkspace({
               />
             ) : (
               <div className="camera-empty-stage">
-                <p className="camera-empty-title">
-                  {cameraState === 'requesting'
-                    ? 'Waiting for camera...'
-                    : cameraState === 'denied'
-                      ? 'Camera access denied'
-                      : cameraState === 'unavailable'
-                        ? 'Camera not available'
-                        : 'Camera'}
-                </p>
-                <p className="camera-empty-hint">
-                  {cameraState === 'requesting'
-                    ? 'Allow camera access in your browser.'
-                    : 'Start the camera or upload a photo to clean it on this device.'}
-                </p>
-                <div className="camera-empty-actions">
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => uploadInputRef.current?.click()}
-                  >
-                    Upload Photo
-                  </button>
-                </div>
+                {cameraState === 'failed' && cameraError ? (
+                  <div className="camera-error-card" role="alert">
+                    <p className="camera-empty-title">{cameraError.title}</p>
+                    <p className="camera-empty-hint">{cameraError.message}</p>
+                    <p className="camera-error-hint">{cameraError.hint}</p>
+                    <div className="camera-empty-actions">
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={handleStartCamera}
+                      >
+                        Retry Camera
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => uploadInputRef.current?.click()}
+                      >
+                        Upload Photo
+                      </button>
+                    </div>
+                    <details className="camera-error-details">
+                      <summary>Technical details</summary>
+                      <div className="camera-error-tech">
+                        <div>
+                          <span>Error:</span> <code>{cameraError.technical.name}</code>
+                        </div>
+                        <div>
+                          <span>Message:</span> <code>{cameraError.technical.message}</code>
+                        </div>
+                        {cameraError.technical.constraint ? (
+                          <div>
+                            <span>Constraint:</span> <code>{cameraError.technical.constraint}</code>
+                          </div>
+                        ) : null}
+                      </div>
+                    </details>
+                  </div>
+                ) : (
+                  <>
+                    <p className="camera-empty-title">
+                      {cameraState === 'requesting'
+                        ? 'Requesting camera permission...'
+                        : cameraState === 'starting'
+                          ? 'Starting camera stream...'
+                          : cameraState === 'stopping'
+                            ? 'Stopping camera...'
+                            : 'Start live camera or upload a photo'}
+                    </p>
+                    <p className="camera-empty-hint">
+                      {cameraState === 'requesting'
+                        ? 'Allow camera access in your browser prompt.'
+                        : cameraState === 'starting'
+                          ? 'Waiting for live video frames from your device.'
+                          : 'Everything runs locally on your device. Choose a cleanup preset below before or after loading an image.'}
+                    </p>
+                    <div className="camera-empty-actions">
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={cameraBusy}
+                        onClick={handleStartCamera}
+                      >
+                        {cameraState === 'requesting'
+                          ? 'Requesting permission...'
+                          : cameraState === 'starting'
+                            ? 'Starting camera...'
+                            : 'Start Camera'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => uploadInputRef.current?.click()}
+                      >
+                        Upload Photo
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
             )}
           </div>
 
-          {cameraError ? (
+          {actionError ? (
             <div className="status-banner status-banner-error" role="alert">
               <span className="status-prefix">ERROR</span>
-              <span>{cameraError}</span>
+              <span>{actionError}</span>
             </div>
           ) : null}
 
@@ -957,7 +1156,7 @@ export function PhotoCleanerWorkspace({
             <div className="status-banner status-banner-info" role="status">
               <span className="status-prefix">NOTE</span>
               <span>
-                No repeating lines found in this photo. Try Low Light for grain or dark photos, or open Analyzer to adjust sensitivity.
+                No repeating lines found in this photo, so Anti-Moiré made little change. Try Low Light for grain or dark photos, or open Analyzer to adjust sensitivity.
               </span>
             </div>
           ) : null}
@@ -972,13 +1171,20 @@ export function PhotoCleanerWorkspace({
                 aria-pressed={preset === item.id}
                 onClick={() => {
                   setPreset(item.id);
-                  if (item.id !== 'anti-moire') setLockedPeaks(null);
+                  if (item.id !== 'anti-moire') {
+                    resetSpectralState(true);
+                  } else {
+                    clientRef.current?.resetTracker();
+                  }
                 }}
               >
                 {item.label}
               </button>
             ))}
           </div>
+          <p className="camera-preset-desc">
+            <strong>{activePresetMeta.label}:</strong> {activePresetMeta.desc}
+          </p>
 
           {/* Primary thumb-zone dock */}
           {captured ? (
@@ -987,8 +1193,11 @@ export function PhotoCleanerWorkspace({
                 type="button"
                 className="btn"
                 onClick={() => {
+                  captureSeqRef.current++;
+                  uploadSeqRef.current++;
                   setCaptured(null);
-                  setDiagnostics(null);
+                  setCapturing(false);
+                  resetSpectralState(true);
                 }}
               >
                 {streamActive ? 'Live' : 'Clear'}
@@ -1036,25 +1245,14 @@ export function PhotoCleanerWorkspace({
                 {isLocked ? 'Unlock' : 'Lock Pattern'}
               </button>
 
-              {streamActive ? (
-                <button
-                  type="button"
-                  className="btn btn-primary camera-capture-btn"
-                  disabled={capturing}
-                  onClick={() => void handleCapture()}
-                >
-                  {capturing ? 'Capturing...' : 'Capture'}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-primary camera-capture-btn"
-                  disabled={cameraState === 'requesting'}
-                  onClick={handleStartCamera}
-                >
-                  {cameraState === 'requesting' ? 'Starting...' : 'Start Camera'}
-                </button>
-              )}
+              <button
+                type="button"
+                className="btn btn-primary camera-capture-btn"
+                disabled={!streamActive || capturing}
+                onClick={() => void handleCapture()}
+              >
+                {capturing ? 'Capturing...' : 'Capture'}
+              </button>
 
               <button
                 type="button"
@@ -1068,16 +1266,22 @@ export function PhotoCleanerWorkspace({
             </div>
           )}
 
-          {/* Secondary utility row when reviewing a still */}
-          {captured && onSendToLab ? (
+          {/* Secondary utility row when reviewing a still or live stream */}
+          {(captured || streamActive) && onSendToLab ? (
             <div className="camera-still-footer">
               <span className="mono-value camera-still-meta">
-                {captured.width}x{captured.height} px
-                {captured.wasResized
-                  ? ` (resized from ${captured.originalWidth}x${captured.originalHeight})`
-                  : ''}
-                {' · '}
-                {captured.workerMs.toFixed(1)} ms
+                {captured ? (
+                  <>
+                    {captured.width}x{captured.height} px
+                    {captured.wasResized
+                      ? ` (resized from ${captured.originalWidth}x${captured.originalHeight})`
+                      : ''}
+                    {' · '}
+                    {captured.workerMs.toFixed(1)} ms
+                  </>
+                ) : (
+                  `Live ${perfProfile.resolution}px · ready to capture or analyze`
+                )}
               </span>
               <div className="camera-still-links">
                 <button
@@ -1085,7 +1289,7 @@ export function PhotoCleanerWorkspace({
                   className="btn btn-compact"
                   onClick={() => uploadInputRef.current?.click()}
                 >
-                  Another Photo
+                  {captured ? 'Another Photo' : 'Upload Photo'}
                 </button>
                 <button
                   type="button"

@@ -2,6 +2,15 @@ import { useCallback, useEffect, useId, useRef, useState, type ChangeEvent } fro
 import { arrayToPngBytes, csvToBytes, downloadZip, type ZipEntry } from '../dsp/zip';
 import type { Point2D, QualityMetrics } from '../dsp/types';
 import {
+  attachAndVerifyVideoStream,
+  classifyCameraError,
+  requestCameraStream,
+  stopMediaStream,
+  subscribeTrackEnded,
+  type CameraErrorInfo,
+  type CameraLifecycleState,
+} from '../utils/camera';
+import {
   DEFAULT_MAX_DIMENSION,
   loadImageFromFile,
   rasterizeCanvasSource,
@@ -30,8 +39,6 @@ interface CameraResult {
   } | null;
 }
 
-type CameraLifecycleState = 'idle' | 'requesting' | 'ready' | 'denied' | 'unavailable';
-
 interface CameraSimulationTabProps {
   isActive?: boolean;
   onOpenCleaner?: () => void;
@@ -50,12 +57,16 @@ export function CameraSimulationTab({ isActive = true, onOpenCleaner }: CameraSi
   const [cameraState, setCameraState] = useState<CameraLifecycleState>('idle');
   const [processing, setProcessing] = useState(false);
   const [zipping, setZipping] = useState(false);
-  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraError, setCameraError] = useState<CameraErrorInfo | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const trackEndedCleanupRef = useRef<(() => void) | null>(null);
+  const fallbackUploadRef = useRef<HTMLInputElement | null>(null);
   const isActiveRef = useRef(isActive);
   const permissionSeqRef = useRef(0);
+  const uploadSeqRef = useRef(0);
   const seqRef = useRef(0);
   const simUId = useId();
   const simVId = useId();
@@ -66,99 +77,147 @@ export function CameraSimulationTab({ isActive = true, onOpenCleaner }: CameraSi
 
   isActiveRef.current = isActive;
 
-  const stopStream = useCallback(() => {
+  const stopStream = useCallback((options?: { cancelWork?: boolean; preserveFailed?: boolean }) => {
     permissionSeqRef.current++;
+    if (options?.cancelWork) {
+      uploadSeqRef.current++;
+    }
+    trackEndedCleanupRef.current?.();
+    trackEndedCleanupRef.current = null;
+    const hadActiveStream =
+      streamRef.current !== null || Boolean(videoRef.current?.srcObject);
+    if (hadActiveStream) {
+      setCameraState((prev) =>
+        prev === 'active' || prev === 'starting' || prev === 'requesting' ? 'stopping' : prev,
+      );
+    }
     if (streamRef.current) {
-      for (const track of streamRef.current.getTracks()) {
-        track.stop();
-      }
+      stopMediaStream(streamRef.current);
       streamRef.current = null;
     }
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
-    setCameraState((prev) => (prev === 'ready' || prev === 'requesting' ? 'idle' : prev));
+    setCameraState((prev) => {
+      if (options?.preserveFailed && prev === 'failed') return 'failed';
+      if (prev === 'active' || prev === 'starting' || prev === 'requesting' || prev === 'stopping') {
+        return 'idle';
+      }
+      return prev;
+    });
   }, []);
 
   // Stop media tracks when tab becomes hidden or document visibility changes.
   // Preserves captured frame and restoration results in session state.
   useEffect(() => {
     if (!isActive) {
-      stopStream();
+      stopStream({ cancelWork: true, preserveFailed: true });
     }
   }, [isActive, stopStream]);
 
   useEffect(() => {
     const onVisibility = () => {
-      if (document.hidden) stopStream();
+      if (document.hidden) stopStream({ cancelWork: true, preserveFailed: true });
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
-      stopStream();
+      stopStream({ cancelWork: true });
     };
   }, [stopStream]);
 
   const startCamera = async () => {
     setCameraError(null);
-    if (typeof window !== 'undefined' && window.isSecureContext === false) {
-      setCameraState('unavailable');
-      setCameraError(
-        'Akses kamera web memerlukan koneksi aman (HTTPS atau localhost). Gunakan unggah foto referensi di sebelah kiri.',
-      );
-      return;
+    setActionError(null);
+    trackEndedCleanupRef.current?.();
+    trackEndedCleanupRef.current = null;
+    if (streamRef.current) {
+      stopMediaStream(streamRef.current);
+      streamRef.current = null;
     }
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraState('unavailable');
-      setCameraError(
-        'Browser ini tidak mendukung akses kamera web. Gunakan unggah foto perangkat di sebelah kiri.',
-      );
-      return;
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
     }
 
     const reqSeq = ++permissionSeqRef.current;
+    const isCancelled = () =>
+      !isActiveRef.current || reqSeq !== permissionSeqRef.current || document.hidden;
+
     setCameraState('requesting');
+    let acquiredStream: MediaStream | null = null;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment', width: { ideal: 1024 }, height: { ideal: 768 } },
-        audio: false,
+      const { stream } = await requestCameraStream({
+        facingMode: 'environment',
+        idealWidth: 1024,
+        idealHeight: 768,
       });
+      acquiredStream = stream;
 
       // Handle late-resolving permission promise after tab switched away or cancelled.
-      if (!isActiveRef.current || reqSeq !== permissionSeqRef.current || document.hidden) {
-        for (const track of stream.getTracks()) {
-          track.stop();
-        }
+      if (isCancelled()) {
+        stopMediaStream(stream);
         return;
       }
 
+      setCameraState('starting');
       streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
+
+      const video = videoRef.current;
+      if (!video) {
+        stopMediaStream(stream);
+        if (streamRef.current === stream) streamRef.current = null;
+        throw new Error('Elemen video tidak tersedia.');
       }
-      setCameraState('ready');
+
+      await attachAndVerifyVideoStream(video, stream, isCancelled);
+
+      if (isCancelled()) {
+        stopMediaStream(stream);
+        if (streamRef.current === stream) streamRef.current = null;
+        if (video.srcObject === stream) video.srcObject = null;
+        return;
+      }
+
+      trackEndedCleanupRef.current = subscribeTrackEnded(stream, (label) => {
+        if (reqSeq !== permissionSeqRef.current || !isActiveRef.current) return;
+        if (streamRef.current === stream) {
+          stopMediaStream(stream);
+          streamRef.current = null;
+        }
+        if (videoRef.current?.srcObject === stream) {
+          videoRef.current.srcObject = null;
+        }
+        setCameraState('failed');
+        setCameraError(
+          classifyCameraError(
+            {
+              name: 'TrackEndedError',
+              message: `Track kamera (${label}) berhenti tiba-tiba.`,
+            },
+            'id',
+          ),
+        );
+      });
+
+      setCameraState('active');
     } catch (err) {
-      if (reqSeq !== permissionSeqRef.current) return;
-      const name = err instanceof Error ? err.name : '';
-      if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-        setCameraState('unavailable');
-        setCameraError(
-          'Perangkat kamera tidak ditemukan. Anda tetap dapat mengunggah foto dari perangkat di sebelah kiri.',
-        );
-      } else {
-        setCameraState('denied');
-        setCameraError(
-          'Izin kamera ditolak atau sedang digunakan aplikasi lain. Anda tetap dapat mengunggah foto dari perangkat.',
-        );
+      if (acquiredStream) {
+        stopMediaStream(acquiredStream);
+        if (streamRef.current === acquiredStream) streamRef.current = null;
+        if (videoRef.current?.srcObject === acquiredStream) {
+          videoRef.current.srcObject = null;
+        }
       }
+      if (reqSeq !== permissionSeqRef.current || !isActiveRef.current) return;
+      setCameraState('failed');
+      setCameraError(classifyCameraError(err, 'id'));
     }
   };
 
   const captureFrame = () => {
     const video = videoRef.current;
-    if (!video || video.videoWidth < 16 || video.videoHeight < 16) {
-      setCameraError('Aliran video kamera belum siap untuk diambil.');
+    if (!video || video.readyState < 2 || video.videoWidth < 16 || video.videoHeight < 16) {
+      setActionError('Aliran video kamera belum siap untuk diambil.');
       return;
     }
     try {
@@ -170,37 +229,43 @@ export function CameraSimulationTab({ isActive = true, onOpenCleaner }: CameraSi
         DEFAULT_MAX_DIMENSION,
       );
       setCaptured(frame);
-      setCameraError(null);
+      setActionError(null);
     } catch (err) {
-      setCameraError(err instanceof Error ? err.message : 'Gagal menangkap frame dari kamera.');
+      setActionError(err instanceof Error ? err.message : 'Gagal menangkap frame dari kamera.');
     }
   };
 
   const handleFallbackUpload = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
-    if (!file) return;
+    if (!file || !isActiveRef.current) return;
+    const seq = ++uploadSeqRef.current;
     setCameraError(null);
+    setActionError(null);
     try {
       const loaded = await loadImageFromFile(file, DEFAULT_MAX_DIMENSION);
+      if (!isActiveRef.current || seq !== uploadSeqRef.current) return;
       setCaptured(loaded);
     } catch (err) {
-      setCameraError(err instanceof Error ? err.message : 'Gagal membaca foto.');
+      if (!isActiveRef.current || seq !== uploadSeqRef.current) return;
+      setActionError(err instanceof Error ? err.message : 'Gagal membaca foto.');
     }
   };
 
   useEffect(() => {
     const seq = ++seqRef.current;
-    if (!captured) {
-      setResult(null);
-      setProcessing(false);
+    if (!captured || !isActive) {
+      if (!captured) {
+        setResult(null);
+        setProcessing(false);
+      }
       return () => {
         seqRef.current++;
       };
     }
 
     setProcessing(true);
-    setCameraError(null);
+    setActionError(null);
 
     const timer = window.setTimeout(async () => {
       try {
@@ -215,11 +280,11 @@ export function CameraSimulationTab({ isActive = true, onOpenCleaner }: CameraSi
           amplitude: mode === 'simulation' ? simAmplitude : undefined,
           blurSigma: mode === 'simulation' ? blurSigma : undefined,
         });
-        if (seq !== seqRef.current) return;
+        if (!isActiveRef.current || seq !== seqRef.current) return;
         setResult(res);
       } catch (err) {
-        if (seq !== seqRef.current || err instanceof SupersededRequestError) return;
-        setCameraError(err instanceof Error ? err.message : 'Gagal memproses foto kamera.');
+        if (!isActiveRef.current || seq !== seqRef.current || err instanceof SupersededRequestError) return;
+        setActionError(err instanceof Error ? err.message : 'Gagal memproses foto kamera.');
       } finally {
         if (seq === seqRef.current) setProcessing(false);
       }
@@ -229,7 +294,7 @@ export function CameraSimulationTab({ isActive = true, onOpenCleaner }: CameraSi
       seqRef.current++;
       window.clearTimeout(timer);
     };
-  }, [captured, mode, notchSigma, simU, simV, simAmplitude, blurSigma]);
+  }, [isActive, captured, mode, notchSigma, simU, simV, simAmplitude, blurSigma]);
 
   const handleDownloadCameraZip = async () => {
     if (!captured || !result) return;
@@ -277,7 +342,9 @@ export function CameraSimulationTab({ isActive = true, onOpenCleaner }: CameraSi
     downloadZip(entries, 'hasil_kamera_fft2d.zip');
   };
 
-  const streamActive = cameraState === 'ready';
+  const streamActive = cameraState === 'active';
+  const cameraBusy = cameraState === 'requesting' || cameraState === 'starting' || cameraState === 'stopping';
+  const zeroSimulationFreq = mode === 'simulation' && simU === 0 && simV === 0;
 
   return (
     <section
@@ -290,7 +357,7 @@ export function CameraSimulationTab({ isActive = true, onOpenCleaner }: CameraSi
         <div>
           <h2 className="page-heading">Simulasi kamera terkontrol: injeksi sinusoid &amp; evaluasi referensi</h2>
           <p className="page-lead">
-            Ambil atau unggah foto bersih sebagai referensi, injeksikan gangguan sinusoid terkontrol, lalu ukur efektivitas Notch Filter dibanding Gaussian Blur menggunakan PSNR dan SSIM.
+            Simulasi ini dimulai dari <strong>foto bersih sebagai referensi</strong>, lalu menyuntikkan gangguan sinusoid terkontrol agar performa Notch Filter vs Gaussian Blur dapat diukur dengan PSNR &amp; SSIM secara valid.
           </p>
         </div>
         <div className="telemetry-pill" aria-live="polite">
@@ -298,16 +365,22 @@ export function CameraSimulationTab({ isActive = true, onOpenCleaner }: CameraSi
             ? `${captured.width} × ${captured.height} px · ${mode === 'simulation' ? 'Simulasi' : 'Foto asli'}`
             : cameraState === 'requesting'
               ? 'Meminta izin kamera...'
-              : streamActive
-                ? 'Kamera aktif'
-                : 'Kamera siaga'}
+              : cameraState === 'starting'
+                ? 'Menyiapkan video...'
+                : cameraState === 'stopping'
+                  ? 'Menghentikan kamera...'
+                  : cameraState === 'failed'
+                    ? 'Kamera gagal'
+                    : streamActive
+                      ? 'Kamera aktif'
+                      : 'Kamera siaga'}
         </div>
       </div>
 
       {onOpenCleaner ? (
         <div className="status-banner status-banner-info handoff-banner" role="note">
           <span>
-            Ingin membersihkan foto atau kamera real-time berwarna secara langsung tanpa simulasi?
+            Ingin membersihkan foto yang sudah berderau atau kamera real-time berwarna secara langsung? Gunakan <strong>Photo Cleaner</strong> (tab ini khusus untuk eksperimen simulasi referensi bersih).
           </span>
           <button type="button" className="btn btn-compact" onClick={onOpenCleaner}>
             Buka Photo Cleaner
@@ -321,7 +394,9 @@ export function CameraSimulationTab({ isActive = true, onOpenCleaner }: CameraSi
             <div>
               <h3 className="panel-title">Parameter simulasi &amp; kamera</h3>
               <p className="panel-subtitle">
-                Pilih mode simulasi terkontrol atau analisis foto asli (Float64) sebelum atau sesudah mengambil foto.
+                {mode === 'simulation'
+                  ? 'Mode Simulasi: menyuntikkan pola periodik terkontrol ke foto bersih untuk evaluasi PSNR/SSIM.'
+                  : 'Mode Foto Asli: memindai foto yang sudah terganggu tanpa metrik referensi bersih (Float64).'}
               </p>
             </div>
             {processing ? (
@@ -351,7 +426,7 @@ export function CameraSimulationTab({ isActive = true, onOpenCleaner }: CameraSi
           </div>
 
           {mode === 'simulation' ? (
-            <div className="control-grid-2">
+            <div className="control-grid">
               <div className="field">
                 <label htmlFor={simUId} className="field-label">
                   <span>Frekuensi horizontal (u)</span>
@@ -367,6 +442,7 @@ export function CameraSimulationTab({ isActive = true, onOpenCleaner }: CameraSi
                   onChange={(e) => setSimU(Number(e.target.value))}
                   className="range-input"
                 />
+                <span className="field-hint">Jumlah siklus garis vertikal/miring per lebar gambar (0 = nonaktif).</span>
               </div>
 
               <div className="field">
@@ -384,6 +460,7 @@ export function CameraSimulationTab({ isActive = true, onOpenCleaner }: CameraSi
                   onChange={(e) => setSimV(Number(e.target.value))}
                   className="range-input"
                 />
+                <span className="field-hint">Jumlah siklus garis horizontal per tinggi gambar (0 = nonaktif).</span>
               </div>
 
               <div className="field">
@@ -401,6 +478,7 @@ export function CameraSimulationTab({ isActive = true, onOpenCleaner }: CameraSi
                   onChange={(e) => setSimAmplitude(Number(e.target.value))}
                   className="range-input"
                 />
+                <span className="field-hint">Kekuatan intensitas gangguan periodik yang disuntikkan.</span>
               </div>
 
               <div className="field">
@@ -418,7 +496,17 @@ export function CameraSimulationTab({ isActive = true, onOpenCleaner }: CameraSi
                   onChange={(e) => setBlurSigma(Number(e.target.value))}
                   className="range-input"
                 />
+                <span className="field-hint">Kekuatan blur spasial sebagai pembanding baseline.</span>
               </div>
+            </div>
+          ) : null}
+
+          {zeroSimulationFreq ? (
+            <div className="status-banner status-banner-warning" role="status">
+              <span className="status-prefix">INFO</span>
+              <span>
+                Nilai u=0 dan v=0 berarti tidak ada komponen sinusoid yang ditambahkan. Naikkan u atau v di atas 0 untuk menjalankan simulasi.
+              </span>
             </div>
           ) : null}
 
@@ -437,13 +525,15 @@ export function CameraSimulationTab({ isActive = true, onOpenCleaner }: CameraSi
               onChange={(e) => setNotchSigma(Number(e.target.value))}
               className="range-input"
             />
+            <span className="field-hint">Radius redaman di sekitar puncak frekuensi gangguan.</span>
           </div>
 
           <div className="file-dropzone">
             <label htmlFor={fallbackUploadId} className="file-dropzone-label">
-              Atau unggah foto perangkat (PNG, JPG, WebP, PGM)
+              Unggah foto referensi (PNG, JPG, WebP, PGM)
             </label>
             <input
+              ref={fallbackUploadRef}
               id={fallbackUploadId}
               type="file"
               accept=".png,.jpg,.jpeg,.webp,.pgm,image/png,image/jpeg,image/webp"
@@ -453,7 +543,7 @@ export function CameraSimulationTab({ isActive = true, onOpenCleaner }: CameraSi
             <span className="file-dropzone-hint">
               {captured
                 ? `Frame aktif: ${captured.name} (${captured.width} × ${captured.height} px)`
-                : 'Belum ada foto ditangkap.'}
+                : 'Belum ada foto dipilih — unggah file atau ambil dari kamera di sebelah kanan.'}
             </span>
           </div>
         </div>
@@ -463,20 +553,39 @@ export function CameraSimulationTab({ isActive = true, onOpenCleaner }: CameraSi
             <h3 className="panel-title">Pratinjau kamera web</h3>
             <div className="btn-segmented">
               {!streamActive ? (
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={cameraState === 'requesting'}
-                  onClick={startCamera}
-                >
-                  {cameraState === 'requesting' ? 'Meminta izin...' : 'Aktifkan kamera'}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={cameraBusy}
+                    onClick={startCamera}
+                  >
+                    {cameraState === 'requesting'
+                      ? 'Meminta izin...'
+                      : cameraState === 'starting'
+                        ? 'Menyiapkan...'
+                        : cameraState === 'failed'
+                          ? 'Coba lagi'
+                          : 'Aktifkan kamera'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => fallbackUploadRef.current?.click()}
+                  >
+                    Unggah foto
+                  </button>
+                </>
               ) : (
                 <>
                   <button type="button" className="btn btn-primary" onClick={captureFrame}>
                     {captured ? 'Ambil ulang' : 'Ambil foto'}
                   </button>
-                  <button type="button" className="btn" onClick={stopStream}>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => stopStream({ cancelWork: true })}
+                  >
                     Matikan kamera
                   </button>
                 </>
@@ -487,6 +596,7 @@ export function CameraSimulationTab({ isActive = true, onOpenCleaner }: CameraSi
           <div className="canvas-frame" style={{ aspectRatio: '4 / 3' }}>
             <video
               ref={videoRef}
+              autoPlay
               playsInline
               muted
               className="display-canvas"
@@ -495,30 +605,91 @@ export function CameraSimulationTab({ isActive = true, onOpenCleaner }: CameraSi
             />
             {!streamActive ? (
               <div className="camera-idle-overlay">
-                <p className="camera-idle-title">
-                  {cameraState === 'requesting'
-                    ? 'Menunggu izin akses kamera...'
-                    : cameraState === 'denied'
-                      ? 'Izin kamera tidak diberikan'
-                      : cameraState === 'unavailable'
-                        ? 'Kamera tidak tersedia'
-                        : 'Kamera belum diaktifkan'}
-                </p>
-                <p className="camera-idle-desc">
-                  {cameraState === 'requesting'
-                    ? 'Setujui permintaan izin kamera pada browser Anda.'
-                    : 'Tekan Aktifkan kamera untuk mengambil still frame, atau unggah foto perangkat di sebelah kiri.'}
-                </p>
+                {cameraState === 'failed' && cameraError ? (
+                  <div className="camera-error-card" role="alert">
+                    <p className="camera-idle-title">{cameraError.title}</p>
+                    <p className="camera-idle-desc">{cameraError.message}</p>
+                    <p className="camera-error-hint">{cameraError.hint}</p>
+                    <div className="camera-empty-actions">
+                      <button type="button" className="btn btn-primary" onClick={startCamera}>
+                        Coba lagi
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => fallbackUploadRef.current?.click()}
+                      >
+                        Unggah foto referensi
+                      </button>
+                    </div>
+                    <details className="camera-error-details">
+                      <summary>Detail teknis</summary>
+                      <div className="camera-error-tech">
+                        <div>
+                          <span>Nama galat:</span> <code>{cameraError.technical.name}</code>
+                        </div>
+                        <div>
+                          <span>Pesan:</span> <code>{cameraError.technical.message}</code>
+                        </div>
+                        {cameraError.technical.constraint ? (
+                          <div>
+                            <span>Constraint:</span> <code>{cameraError.technical.constraint}</code>
+                          </div>
+                        ) : null}
+                      </div>
+                    </details>
+                  </div>
+                ) : (
+                  <>
+                    <p className="camera-idle-title">
+                      {cameraState === 'requesting'
+                        ? 'Menunggu izin akses kamera...'
+                        : cameraState === 'starting'
+                          ? 'Membuka aliran video kamera...'
+                          : cameraState === 'stopping'
+                            ? 'Menghentikan kamera...'
+                            : 'Kamera belum diaktifkan'}
+                    </p>
+                    <p className="camera-idle-desc">
+                      {cameraState === 'requesting'
+                        ? 'Setujui permintaan izin kamera pada browser Anda.'
+                        : cameraState === 'starting'
+                          ? 'Menunggu frame video pertama dari perangkat kamera.'
+                          : 'Aktifkan kamera untuk mengambil foto referensi, atau unggah foto perangkat untuk langsung memulai simulasi.'}
+                    </p>
+                    <div className="camera-empty-actions">
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={cameraBusy}
+                        onClick={startCamera}
+                      >
+                        {cameraState === 'requesting'
+                          ? 'Meminta izin...'
+                          : cameraState === 'starting'
+                            ? 'Menyiapkan...'
+                            : 'Aktifkan kamera'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => fallbackUploadRef.current?.click()}
+                      >
+                        Unggah foto referensi
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
             ) : null}
           </div>
         </div>
       </div>
 
-      {cameraError ? (
+      {actionError ? (
         <div className="status-banner status-banner-error" role="alert">
           <span className="status-prefix">GALAT</span>
-          <span>{cameraError}</span>
+          <span>{actionError}</span>
         </div>
       ) : null}
 
