@@ -19,11 +19,11 @@ afterEach(() => {
 });
 
 describe('App navigation and theme controls', () => {
-  it('switches tabs via click between Restoration Lab, Kamera Web, Eksperimen Sinusoid, and Petunjuk & Teori', async () => {
+  it('switches tabs via click between Restoration Lab, Simulasi Kamera, Eksperimen Sinusoid, and Petunjuk & Teori', async () => {
     render(<App />);
 
     const labTab = screen.getByRole('tab', { name: 'Restoration Lab' });
-    const cameraTab = screen.getByRole('tab', { name: 'Kamera Web' });
+    const cameraTab = screen.getByRole('tab', { name: 'Simulasi Kamera' });
     const experimentTab = screen.getByRole('tab', { name: 'Eksperimen Sinusoid' });
     const guideTab = screen.getByRole('tab', { name: 'Petunjuk & Teori' });
 
@@ -35,7 +35,9 @@ describe('App navigation and theme controls', () => {
     fireEvent.click(cameraTab);
     expect(cameraTab).toHaveAttribute('aria-selected', 'true');
     expect(
-      await screen.findByRole('heading', { name: 'Kamera web: deteksi foto asli dan simulasi periodik' }),
+      await screen.findByRole('heading', {
+        name: 'Simulasi kamera terkontrol: injeksi sinusoid & evaluasi referensi',
+      }),
     ).toBeInTheDocument();
 
     fireEvent.click(experimentTab);
@@ -64,7 +66,7 @@ describe('App navigation and theme controls', () => {
     render(<App />);
 
     const labTab = screen.getByRole('tab', { name: 'Restoration Lab' });
-    const cameraTab = screen.getByRole('tab', { name: 'Kamera Web' });
+    const cameraTab = screen.getByRole('tab', { name: 'Simulasi Kamera' });
     const experimentTab = screen.getByRole('tab', { name: 'Eksperimen Sinusoid' });
     const guideTab = screen.getByRole('tab', { name: 'Petunjuk & Teori' });
 

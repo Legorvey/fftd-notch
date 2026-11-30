@@ -1,46 +1,39 @@
-# Verifikasi & Hasil Pengujian Aktual
+# Verifikasi & Hasil Pengujian Aktual (Platform Terintegrasi)
 
-Disusun: 23 November 2026.
+Diperbarui: 30 November 2026 (branch `integration/ultimate-platform`).
 
 ## 1. Automated Checks
 
-Seluruh perintah berikut dijalankan setelah edit kode terakhir:
+Seluruh perintah berikut dijalankan setelah perubahan kode terakhir:
 
 | Perintah | Hasil | Cakupan |
 |---|---|---|
-| `npm test` | **PASS** (3 file, **35/35 tes lulus**) | `tests/dsp.test.ts` (11 tes paritas numerik Python & PGM), `tests/worker.test.ts` (8 tes cache & coalescing worker), `tests/app.test.tsx` (16 tes navigasi, persistensi tab P0, Radix Dialog drawer, filter sidebar roving tabindex, metrik netral, `SigmaChart`, `ErrorBoundary`, toggle reduced-motion, dan lifecycle `CameraTab` dengan mock media) |
 | `npm run typecheck` | **PASS** (exit code 0) | `tsc --noEmit` |
-| `npm run build` | **PASS** (exit code 0, 2.50s) | Build produksi Vite `dist/` |
+| `npm test` | **PASS** (6 file, **60/60 tes lulus**) | `tests/dsp.test.ts` (11), `tests/worker.test.ts` (9), `tests/liveDsp.test.ts` (10), `tests/handoff.test.ts` (4), `tests/app.test.tsx` (16), `tests/integration.test.tsx` (10) |
+| `npm run build` | **PASS** (exit code 0, 2.58s) | Build produksi Vite + `vite-plugin-pwa` ke `dist/` |
+| `python -m unittest discover -p "test_*.py"` | **PASS** (7/7 tes lulus, 0.69s) | Referensi Python `test_fft2d.py` & `test_camera_pipeline.py` |
 
-## 2. Ukuran Bundle Produksi (`dist/`)
+## 2. Verifikasi Output Build & PWA (`dist/`)
 
-- `dist/index.html`: `0.69 kB` (`0.41 kB` gzip)
-- `dist/assets/index-BojbIF5h.css`: `90.90 kB` (`36.36 kB` gzip)
-- `dist/assets/index-BHoGfNLT.js`: `527.60 kB` (`168.61 kB` gzip — di bawah guardrail 250 kB gzip)
-- Lazy chunks:
-  - `GuideTab`: `7.55 kB` (`2.83 kB` gzip)
-  - `CameraTab`: `9.14 kB` (`3.20 kB` gzip)
-  - `SyntheticExperimentTab`: `20.07 kB` (`6.01 kB` gzip)
-  - `dspProcessor` fallback: `8.91 kB` (`2.87 kB` gzip)
-  - `dsp.worker`: `20.24 kB`
-- **Actual initial HTTP requests** (diukur di Chromium terhadap `vite preview` empty state): **13 request** (HTML, 1 CSS, 1 JS utama, 2 gambar sampel demo, 7 file `.woff2` subset Latin ~123 kB total, 1 `favicon.svg`).
+- `dist/index.html` (`1.26 kB`): registrasi SW eksternal via `<script id="vite-plugin-pwa:register-sw" src="/registerSW.js">` (tanpa inline script, patuh CSP `script-src 'self'`).
+- `dist/manifest.webmanifest` (`747 B`): `name: "FFTD Notch — Restoration Lab & Photo Cleaner"`, `short_name: "FFTD Notch"`, ikon `192x192` (`any`), `512x512` (`any` & `maskable`), dan shortcuts `/lab` serta `/cleaner`.
+- `dist/sw.js` (`5.35 kB`) + `dist/workbox-2fbc6a65.js` (`15.03 kB`): mem-precache app shell, seluruh lazy workspace chunks (`PhotoCleanerWorkspace`, `CameraSimulationTab`, `SyntheticExperimentTab`, `GuideTab`), kedua Web Worker (`dsp.worker` dan `liveCamera.worker`), font `.woff2`, dan sampel (`camera.png`, `camera_periodic.png`, `boy_noisy.pgm`), sambil mengecualikan `lenna.pgm` yang tidak dipakai.
 
-## 3. Browser Visual & Behavioral QA (`vite preview` + Chromium Headless)
+## 3. Browser, Fake-Camera & Offline PWA QA (`vite preview` + Chromium Headless)
 
-- **Browser diuji**: Google Chrome (Chromium headless via `playwright-core`) pada `http://localhost:4173/`.
-- **Error konsol & halaman**: `0` console errors, `0` uncaught page errors.
-- **Persistensi tab (P0)**: Memuat sampel `camera_periodic.png`, berpindah ke tab `Petunjuk & Teori`, `Eksperimen Sinusoid`, dan kembali ke `Restoration Lab` mempertahankan citra, spektrum, dan hasil tanpa reset.
-- **Drawer mobile (`390×844`)**: Terbuka sebagai `role="dialog"` dan tertutup bersih dengan tombol `Escape`.
-- **Overflow check**:
-  - `320×640`: `scrollWidth=320`, `innerWidth=320` (**no overflow**)
-  - `390×844`: `scrollWidth=390`, `innerWidth=390` (**no overflow**)
-  - `768×1024`: `scrollWidth=768`, `innerWidth=768` (**no overflow**)
-  - `1024×768`: `scrollWidth=1024`, `innerWidth=1024` (**no overflow**)
-  - `1440×900`: `scrollWidth=1440`, `innerWidth=1440` (**no overflow**)
-- **Screenshot ditinjau secara visual**: Intro desktop dark, Lab loaded dark (spektrum + kontrol + hasil + metrik + ekspor), Lab loaded light, Kamera idle dark, Eksperimen Sinusoid dark, Petunjuk & Teori dark, Intro mobile `390×844`, dan Drawer mobile `390×844`.
+- **Browser diuji**: Google Chrome (Chromium headless via `playwright-core`) pada `http://localhost:4173/` dengan flag simulasi kamera (`--use-fake-ui-for-media-stream --use-fake-device-for-media-stream`).
+- **Error konsol, halaman, & jaringan**: `0` console errors, `0` uncaught page errors, `0` failed requests.
+- **Alur teruji end-to-end**:
+  - Rute `/` membuka Restoration Lab; memuat sampel `camera_periodic.png`.
+  - Beralih ke Photo Cleaner (`/cleaner`), mengaktifkan kamera simulasi, memverifikasi render live (`LIVE 256px · 28 fps / 30 cap`), membuka Signal Analyzer, lalu menjalankan `Analyze in Restoration Lab` → banner konfirmasi overwrite muncul di `/lab` → konfirmasi mengganti citra ke `frozen_camera.png`.
+  - Akses langsung `/cleaner` berfungsi normal.
+- **Overflow check (`scrollWidth <= innerWidth`)**:
+  - `1440×900`, `768×1024`, `390×844`, `320×640` pada **Restoration Lab** maupun **Photo Cleaner** (dengan Signal Analyzer terbuka): **no overflow**.
+- **Offline PWA (`context.setOffline(true)`)**:
+  - Service Worker aktif (`navigator.serviceWorker.ready === true`); reload offline ke `/lab` dan `/cleaner` berhasil memuat UI penuh.
 
-## 4. Keterbatasan yang Belum Dapat Diverifikasi
+## 4. Keterbatasan yang Memerlukan Verifikasi Manual
 
-- **Browser WebKit / Safari dan Firefox**: Belum tersedia dan belum dijalankan pada mesin Windows ini.
-- **Perangkat kamera fisik nyata**: `CameraTab` diuji pada UI browser dalam state idle/kontrol dan melalui mock `navigator.mediaDevices.getUserMedia` di `tests/app.test.tsx`; tangkapan live dari perangkat webcam fisik serta uji coba sentuh jari di perangkat seluler fisik belum dilakukan.
-- **Lighthouse / Web Vitals lapangan (LCP, INP, CLS p75)**: Tidak diukur atau dilaporkan dalam angka skor tanpa pengukuran Lighthouse langsung.
+- **Kamera perangkat fisik & switching kamera depan/belakang** di Android Chrome dan iOS Safari (QA otomatis menggunakan fake media stream Chromium).
+- **Instalasi PWA fisik**: Android *Install App* dan iOS Safari *Share → Add to Home Screen*.
+- **Deployment Vercel Preview**: verifikasi header CSP, `Permissions-Policy`, dan rewrite `/lab` + `/cleaner` pada lingkungan produksi Vercel.
