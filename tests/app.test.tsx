@@ -416,11 +416,23 @@ describe('Motion preferences and CameraTab lifecycle', () => {
       configurable: true,
       value: playMock,
     });
+    Object.defineProperty(HTMLMediaElement.prototype, 'readyState', {
+      configurable: true,
+      get: () => 4,
+    });
+    Object.defineProperty(HTMLVideoElement.prototype, 'videoWidth', {
+      configurable: true,
+      get: () => 640,
+    });
+    Object.defineProperty(HTMLVideoElement.prototype, 'videoHeight', {
+      configurable: true,
+      get: () => 480,
+    });
 
     const { rerender } = render(<CameraTab isActive />);
     expect(getUserMediaMock).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Aktifkan kamera' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Aktifkan kamera' })[0]!);
     await waitFor(() => expect(getUserMediaMock).toHaveBeenCalledTimes(1));
     expect(getUserMediaMock).toHaveBeenCalledWith(
       expect.objectContaining({ audio: false }),
@@ -433,7 +445,7 @@ describe('Motion preferences and CameraTab lifecycle', () => {
 
     // Re-activate, click start, then switch away before permission promise resolves.
     rerender(<CameraTab isActive />);
-    fireEvent.click(screen.getByRole('button', { name: 'Aktifkan kamera' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Aktifkan kamera' })[0]!);
     rerender(<CameraTab isActive={false} />);
 
     const lateStop = vi.fn();

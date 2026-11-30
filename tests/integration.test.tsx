@@ -37,7 +37,7 @@ describe('Unified workspace navigation and routing', () => {
     ).toBeInTheDocument();
   });
 
-  it('respects explicit /cleaner URL over stored lab preference and vice versa', () => {
+  it('respects explicit /cleaner URL over stored lab preference and vice versa', async () => {
     window.localStorage.setItem(LAST_WORKSPACE_STORAGE_KEY, 'lab');
     setPathname('/cleaner');
     render(<App />);
@@ -45,6 +45,7 @@ describe('Unified workspace navigation and routing', () => {
       'aria-current',
       'page',
     );
+    expect(await screen.findByRole('button', { name: 'Start Camera' })).toBeInTheDocument();
     cleanup();
 
     window.localStorage.setItem(LAST_WORKSPACE_STORAGE_KEY, 'cleaner');
@@ -157,11 +158,13 @@ describe('Photo Cleaner presets, image safety, and camera lifecycle', () => {
 
   it('handles denied camera permission and stops active tracks when workspace becomes inactive', async () => {
     const stopMock = vi.fn();
+    const mockTrack = { stop: stopMock, readyState: 'live', label: 'Mock Cam' };
     const getUserMediaMock = vi
       .fn()
       .mockRejectedValueOnce(new DOMException('Permission denied', 'NotAllowedError'))
       .mockResolvedValueOnce({
-        getTracks: () => [{ stop: stopMock }],
+        getTracks: () => [mockTrack],
+        getVideoTracks: () => [mockTrack],
       });
 
     Object.defineProperty(navigator, 'mediaDevices', {
@@ -172,12 +175,24 @@ describe('Photo Cleaner presets, image safety, and camera lifecycle', () => {
       configurable: true,
       value: vi.fn().mockResolvedValue(undefined),
     });
+    Object.defineProperty(HTMLMediaElement.prototype, 'readyState', {
+      configurable: true,
+      get: () => 4,
+    });
+    Object.defineProperty(HTMLVideoElement.prototype, 'videoWidth', {
+      configurable: true,
+      get: () => 640,
+    });
+    Object.defineProperty(HTMLVideoElement.prototype, 'videoHeight', {
+      configurable: true,
+      get: () => 480,
+    });
 
     const { rerender } = render(<PhotoCleanerWorkspace isActive />);
     fireEvent.click(screen.getByRole('button', { name: 'Start Camera' }));
-    expect(await screen.findByText(/Camera access denied/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Camera permission denied/i)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Camera' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry Camera' }));
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Stop Camera' })).toBeInTheDocument();
     });

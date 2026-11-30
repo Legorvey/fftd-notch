@@ -457,4 +457,45 @@ describe('Live Float32 DSP Engine', () => {
     const after = calculateMetrics(refGray, restoredGray, cleanPng.width, cleanPng.height);
     expect(after.psnrDb).toBeGreaterThan(before.psnrDb + 8);
   });
+
+  it('computes 2D FFT spectrum and radial energy for still captures in spatial modes when includeSpatialSpectrum is true', () => {
+    const engine = new LiveCameraEngine();
+    const w = 64;
+    const h = 48;
+    const rgba = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) {
+      rgba[i * 4] = 80;
+      rgba[i * 4 + 1] = 70;
+      rgba[i * 4 + 2] = 60;
+      rgba[i * 4 + 3] = 255;
+    }
+
+    const res = engine.handleRequest({
+      type: 'processCapture',
+      captureId: 99,
+      width: w,
+      height: h,
+      rgbaBuffer: rgba.buffer,
+      config: {
+        preset: 'low-light',
+        notchType: 'gaussian',
+        butterworthOrder: 2,
+        notchSigma: 1.6,
+        zThresh: 5.5,
+        wienerGain: 1.8,
+        toneBoost: 0.75,
+        lockedPeaks: null,
+      },
+      includeSpatialSpectrum: true,
+    });
+
+    expect(res?.type).toBe('captureResult');
+    if (res?.type !== 'captureResult') return;
+    expect(res.diagnostics.fftW).toBe(64);
+    expect(res.diagnostics.fftH).toBe(64);
+    expect(res.diagnostics.spectrumBytes).not.toBeNull();
+    expect(res.diagnostics.spectrumBytes?.length).toBe(64 * 64);
+    expect(res.diagnostics.radialBefore).not.toBeNull();
+    expect(res.diagnostics.radialAfter).not.toBeNull();
+  });
 });

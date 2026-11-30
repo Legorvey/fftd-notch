@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mapLiveSigmaToLab, peaksToLabCenters } from '../src/utils/handoff';
+import { computePaddedFftSize, mapLiveSigmaToLab, peaksToLabCenters } from '../src/utils/handoff';
 
 describe('Freeze-to-Lab handoff coordinate and sigma mapping', () => {
   it('maps normalized cycles to unpadded Lab bin coordinates for even and odd dimensions', () => {
@@ -50,5 +50,12 @@ describe('Freeze-to-Lab handoff coordinate and sigma mapping', () => {
     expect(mapLiveSigmaToLab(0.1, 256, 256, 256, 256)).toBe(0.3);
     expect(mapLiveSigmaToLab(12.0, 256, 256, 256, 256)).toBe(5.0);
     expect(mapLiveSigmaToLab(Number.NaN, 256, 256, 256, 256)).toBe(1.0);
+  });
+
+  it('computes padded FFT fallback dimensions using actual active dimensions and nextPowerOfTwo', () => {
+    expect(computePaddedFftSize(256, 192, 256)).toEqual({ width: 256, height: 256 });
+    expect(computePaddedFftSize(256, 128, 256)).toEqual({ width: 256, height: 128 });
+    expect(computePaddedFftSize(640, 480, 1024)).toEqual({ width: 1024, height: 512 });
+    expect(computePaddedFftSize(1200, 900, 1024)).toEqual({ width: 1024, height: 1024 });
   });
 });
