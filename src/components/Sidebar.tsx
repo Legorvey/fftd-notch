@@ -2,14 +2,15 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject 
 import * as Dialog from '@radix-ui/react-dialog';
 import { motion } from 'motion/react';
 import { MOTION_SPRING } from '../motion/tokens';
+import type { LabTab } from '../utils/navigation';
 
-export type ActiveTab = 'lab' | 'camera' | 'experiment' | 'guide';
+export type ActiveTab = LabTab;
 export type ThemeMode = 'dark' | 'light';
 export type QuickSampleKind = 'camera_periodic' | 'boy_noisy';
 
 interface SidebarProps {
-  activeTab: ActiveTab;
-  onSelectTab: (tab: ActiveTab) => void;
+  activeTab: LabTab;
+  onSelectTab: (tab: LabTab) => void;
   onQuickSample: (sample: QuickSampleKind) => void;
   collapsed: boolean;
   onToggleCollapse: () => void;
@@ -21,7 +22,7 @@ interface SidebarProps {
 }
 
 interface NavItem {
-  id: ActiveTab;
+  id: LabTab;
   label: string;
   shortLabel: string;
   keywords: string;
@@ -29,12 +30,12 @@ interface NavItem {
 
 const NAV_ITEMS: ReadonlyArray<NavItem> = [
   { id: 'lab', label: 'Restoration Lab', shortLabel: 'Lab', keywords: 'fft notch restorasi unggah pgm' },
-  { id: 'camera', label: 'Kamera Web', shortLabel: 'Kamera', keywords: 'webcam foto simulasi' },
+  { id: 'simulation', label: 'Simulasi Kamera', shortLabel: 'Simulasi', keywords: 'kamera webcam foto simulasi periodik' },
   { id: 'experiment', label: 'Eksperimen Sinusoid', shortLabel: 'Sinusoid', keywords: 'sinusoid sigma psnr ssim' },
   { id: 'guide', label: 'Petunjuk & Teori', shortLabel: 'Petunjuk', keywords: 'teori rumus bantuan panduan' },
 ];
 
-function NavIcon({ id }: { id: ActiveTab }) {
+function NavIcon({ id }: { id: LabTab }) {
   if (id === 'lab') {
     return (
       <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
@@ -45,7 +46,7 @@ function NavIcon({ id }: { id: ActiveTab }) {
       </svg>
     );
   }
-  if (id === 'camera') {
+  if (id === 'simulation') {
     return (
       <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
         <path
@@ -82,8 +83,8 @@ function NavIcon({ id }: { id: ActiveTab }) {
 }
 
 interface SidebarContentProps {
-  activeTab: ActiveTab;
-  onSelectTab: (tab: ActiveTab) => void;
+  activeTab: LabTab;
+  onSelectTab: (tab: LabTab) => void;
   onQuickSample: (sample: QuickSampleKind) => void;
   collapsed: boolean;
   onToggleCollapse: () => void;

@@ -322,7 +322,7 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
                   setResult(null);
                 }}
               >
-                Upload gambar sendiri
+                Unggah gambar sendiri
               </button>
             </div>
           </div>
@@ -331,7 +331,7 @@ export function SyntheticExperimentTab({ isActive: _isActive = true }: Synthetic
         {sourceMode === 'upload' ? (
           <div className="file-dropzone">
             <label htmlFor={uploadId} className="file-dropzone-label">
-              Upload gambar referensi bersih (PNG, JPG, WebP)
+              Unggah gambar referensi bersih (PNG, JPG, WebP)
             </label>
             <input
               id={uploadId}

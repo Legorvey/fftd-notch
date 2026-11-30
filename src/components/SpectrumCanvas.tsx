@@ -224,6 +224,13 @@ export const SpectrumCanvas = memo(function SpectrumCanvas({
     [drawOverlay, snapToPeak, spectrum, width, height, updateHudDom],
   );
 
+  // Keep HUD DOM synchronized on initial hover and whenever activeData changes.
+  useEffect(() => {
+    if (cursorActive && cursorPointRef.current) {
+      updateHudDom(cursorPointRef.current);
+    }
+  }, [cursorActive, updateHudDom]);
+
   // Reset cursor when image or dimensions change so indices stay in bounds.
   useEffect(() => {
     cursorPointRef.current = null;
@@ -450,34 +457,41 @@ export const SpectrumCanvas = memo(function SpectrumCanvas({
         </div>
 
         <div className="spectrum-hud">
-          {cursorActive ? (
-            <>
-              <span>
-                Kursor: <span ref={hudCoordRef} className="hud-strong" />
+          <div className="spectrum-hud-meta">
+            <span>
+              Dimensi: <span className="hud-strong">{width} × {height}</span>
+            </span>
+            <span>
+              Pusat DC: <span className="hud-strong">(y={dcY}, x={dcX})</span>
+            </span>
+            <span>
+              Notch aktif: <span className="hud-strong">{centers.length} pasang</span>
+            </span>
+          </div>
+          <div className="spectrum-hud-cursor">
+            {cursorActive ? (
+              <>
+                <span>
+                  Kursor: <span ref={hudCoordRef} className="hud-strong" />
+                </span>
+                <span>
+                  Offset: <span ref={hudOffsetRef} className="hud-strong" />
+                </span>
+                <span>
+                  Simetris: <span ref={hudSymRef} className="hud-strong" />
+                </span>
+                <span>
+                  log(1+|F|): <span ref={hudMagRef} className="hud-strong" />
+                </span>
+              </>
+            ) : (
+              <span className="spectrum-hud-hint">
+                {interactive
+                  ? 'Arahkan kursor atau gunakan tombol panah untuk inspeksi koordinat frekuensi.'
+                  : 'Mode pratinjau spektrum (non-interaktif).'}
               </span>
-              <span>
-                Offset: <span ref={hudOffsetRef} className="hud-strong" />
-              </span>
-              <span>
-                Simetris: <span ref={hudSymRef} className="hud-strong" />
-              </span>
-              <span>
-                log(1+|F|): <span ref={hudMagRef} className="hud-strong" />
-              </span>
-            </>
-          ) : (
-            <>
-              <span>
-                Dimensi: <span className="hud-strong">{width} x {height}</span>
-              </span>
-              <span>
-                Pusat DC: <span className="hud-strong">(y={dcY}, x={dcX})</span>
-              </span>
-              <span>
-                Titik notch aktif: <span className="hud-strong">{centers.length} pasang</span>
-              </span>
-            </>
-          )}
+            )}
+          </div>
         </div>
       </div>
 

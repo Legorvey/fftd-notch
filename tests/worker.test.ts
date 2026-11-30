@@ -444,4 +444,77 @@ describe('processWorkerRequest', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('supports custom u, v, amplitude, and blurSigma in processCameraFrame simulation mode', () => {
+    const width = 32;
+    const height = 32;
+    const clean = createSmoothImage(width, height, 0.3);
+    const res = processWorkerRequest({
+      id: 73,
+      type: 'processCameraFrame',
+      width,
+      height,
+      clean,
+      mode: 'simulation',
+      notchSigma: 1.0,
+      u: 10,
+      v: 12,
+      amplitude: 0.12,
+      blurSigma: 1.8,
+    });
+    expect(res.type).toBe('processCameraFrameResult');
+    if (res.type !== 'processCameraFrameResult') return;
+    expect(res.status).toBe('simulated');
+    expect(res.centers).toEqual([
+      { y: 16, x: 26 },
+      { y: 28, x: 16 },
+    ]);
+    expect(res.metrics).not.toBeNull();
+    expect(res.metrics!.notchFilter.psnrDb).toBeGreaterThan(res.metrics!.gaussianBlur.psnrDb);
+  });
+
+  it('reports accurate sinusoid count for 1 component and handles u=0, v=0 explicitly in simulation mode', () => {
+    const width = 32;
+    const height = 32;
+    const clean = createSmoothImage(width, height, 0.3);
+
+    const single = processWorkerRequest({
+      id: 74,
+      type: 'processCameraFrame',
+      width,
+      height,
+      clean,
+      mode: 'simulation',
+      notchSigma: 1.0,
+      u: 10,
+      v: 0,
+      amplitude: 0.12,
+      blurSigma: 1.2,
+    });
+    expect(single.type).toBe('processCameraFrameResult');
+    if (single.type !== 'processCameraFrameResult') return;
+    expect(single.status).toBe('simulated');
+    expect(single.centers).toEqual([{ y: 16, x: 26 }]);
+    expect(single.message).toMatch(/^1 sinusoid/i);
+
+    const zero = processWorkerRequest({
+      id: 75,
+      type: 'processCameraFrame',
+      width,
+      height,
+      clean,
+      mode: 'simulation',
+      notchSigma: 1.0,
+      u: 0,
+      v: 0,
+      amplitude: 0.12,
+      blurSigma: 1.2,
+    });
+    expect(zero.type).toBe('processCameraFrameResult');
+    if (zero.type !== 'processCameraFrameResult') return;
+    expect(zero.status).toBe('no_peak');
+    expect(zero.centers).toEqual([]);
+    expect(zero.metrics).toBeNull();
+    expect(zero.message).toMatch(/u=0 dan v=0/i);
+  });
 });

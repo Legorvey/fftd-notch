@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App } from '../src/App';
-import { CameraTab } from '../src/components/CameraTab';
+import { CameraSimulationTab as CameraTab } from '../src/components/CameraSimulationTab';
 import { ErrorBoundary } from '../src/components/ErrorBoundary';
 import { MetricsTable } from '../src/components/MetricsTable';
 import { RestorationLabTab } from '../src/components/RestorationLabTab';
@@ -19,11 +19,11 @@ afterEach(() => {
 });
 
 describe('App navigation and theme controls', () => {
-  it('switches tabs via click between Restoration Lab, Kamera Web, Eksperimen Sinusoid, and Petunjuk & Teori', async () => {
+  it('switches tabs via click between Restoration Lab, Simulasi Kamera, Eksperimen Sinusoid, and Petunjuk & Teori', async () => {
     render(<App />);
 
     const labTab = screen.getByRole('tab', { name: 'Restoration Lab' });
-    const cameraTab = screen.getByRole('tab', { name: 'Kamera Web' });
+    const cameraTab = screen.getByRole('tab', { name: 'Simulasi Kamera' });
     const experimentTab = screen.getByRole('tab', { name: 'Eksperimen Sinusoid' });
     const guideTab = screen.getByRole('tab', { name: 'Petunjuk & Teori' });
 
@@ -35,7 +35,9 @@ describe('App navigation and theme controls', () => {
     fireEvent.click(cameraTab);
     expect(cameraTab).toHaveAttribute('aria-selected', 'true');
     expect(
-      await screen.findByRole('heading', { name: 'Kamera web: deteksi foto asli dan simulasi periodik' }),
+      await screen.findByRole('heading', {
+        name: 'Simulasi kamera terkontrol: injeksi sinusoid & evaluasi referensi',
+      }),
     ).toBeInTheDocument();
 
     fireEvent.click(experimentTab);
@@ -64,7 +66,7 @@ describe('App navigation and theme controls', () => {
     render(<App />);
 
     const labTab = screen.getByRole('tab', { name: 'Restoration Lab' });
-    const cameraTab = screen.getByRole('tab', { name: 'Kamera Web' });
+    const cameraTab = screen.getByRole('tab', { name: 'Simulasi Kamera' });
     const experimentTab = screen.getByRole('tab', { name: 'Eksperimen Sinusoid' });
     const guideTab = screen.getByRole('tab', { name: 'Petunjuk & Teori' });
 
@@ -414,11 +416,23 @@ describe('Motion preferences and CameraTab lifecycle', () => {
       configurable: true,
       value: playMock,
     });
+    Object.defineProperty(HTMLMediaElement.prototype, 'readyState', {
+      configurable: true,
+      get: () => 4,
+    });
+    Object.defineProperty(HTMLVideoElement.prototype, 'videoWidth', {
+      configurable: true,
+      get: () => 640,
+    });
+    Object.defineProperty(HTMLVideoElement.prototype, 'videoHeight', {
+      configurable: true,
+      get: () => 480,
+    });
 
     const { rerender } = render(<CameraTab isActive />);
     expect(getUserMediaMock).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Aktifkan kamera' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Aktifkan kamera' })[0]!);
     await waitFor(() => expect(getUserMediaMock).toHaveBeenCalledTimes(1));
     expect(getUserMediaMock).toHaveBeenCalledWith(
       expect.objectContaining({ audio: false }),
@@ -431,7 +445,7 @@ describe('Motion preferences and CameraTab lifecycle', () => {
 
     // Re-activate, click start, then switch away before permission promise resolves.
     rerender(<CameraTab isActive />);
-    fireEvent.click(screen.getByRole('button', { name: 'Aktifkan kamera' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Aktifkan kamera' })[0]!);
     rerender(<CameraTab isActive={false} />);
 
     const lateStop = vi.fn();
