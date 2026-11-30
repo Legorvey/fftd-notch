@@ -264,6 +264,10 @@ class DspClient {
     clean: Float64Array;
     mode: 'real' | 'simulation';
     notchSigma: number;
+    u?: number;
+    v?: number;
+    amplitude?: number;
+    blurSigma?: number;
   }) {
     const id = this.nextId++;
     const res = await this.dispatchCoalesced('camera', {

@@ -7,7 +7,6 @@ import {
   type ChangeEvent,
 } from 'react';
 import { normalizeGrayscaleFromRGBA } from '../dsp/notch';
-import type { Point2D } from '../dsp/types';
 import type {
   ButterworthOrder,
   LiveDiagnostics,
@@ -19,20 +18,25 @@ import type {
   NormalizedPeak,
   NotchFilterType,
 } from '../dsp/live/types';
-import type { LoadedImageResult } from '../utils/imageLoader';
+import {
+  mapLiveSigmaToLab,
+  peaksToLabCenters,
+  type LabHandoffData,
+} from '../utils/handoff';
+import {
+  captureRgbaFromVideo,
+  fitEvenDimensions,
+  loadRgbaImageFromFile,
+} from '../utils/imageLoader';
 import { LiveCameraClient } from '../workers/liveCameraClient';
 import { LiveSplitCanvas } from './LiveSplitCanvas';
 import { SignalAnalyzerDrawer } from './SignalAnalyzerDrawer';
 
-export interface LabHandoffData {
-  image: LoadedImageResult;
-  centers: Point2D[];
-  notchSigma: number;
-}
-
-interface CameraTabProps {
+interface PhotoCleanerWorkspaceProps {
   isActive?: boolean;
   onSendToLab?: (payload: LabHandoffData) => void;
+  onOpenGuide?: () => void;
+  onOpenExperiment?: () => void;
 }
 
 type CameraLifecycleState = 'idle' | 'requesting' | 'ready' | 'denied' | 'unavailable';
@@ -40,6 +44,10 @@ type CameraLifecycleState = 'idle' | 'requesting' | 'ready' | 'denied' | 'unavai
 interface CapturedFrameState {
   width: number;
   height: number;
+  originalWidth: number;
+  originalHeight: number;
+  wasResized: boolean;
+  sourceKind: 'captured-still' | 'uploaded-photo';
   rawRgba: Uint8ClampedArray;
   restoredRgba: Uint8ClampedArray;
   workerMs: number;
@@ -56,8 +64,8 @@ const HUD_INTERVAL_MS = 180;
 
 const PRESET_OPTIONS: ReadonlyArray<{ id: LivePreset; label: string }> = [
   { id: 'low-light', label: 'Low Light' },
-  { id: 'anti-moire', label: 'Remove Lines' },
-  { id: 'impulse', label: 'Remove Dots' },
+  { id: 'anti-moire', label: 'Anti-Moiré' },
+  { id: 'impulse', label: 'Despeckle' },
   { id: 'original', label: 'Original' },
 ];
 
@@ -74,32 +82,6 @@ function readSavedProfile(): LivePerfProfile {
     // Fallback to balanced defaults when storage is unavailable.
   }
   return { resolution: 256, maxFps: 30 };
-}
-
-function fitEvenDimensions(
-  srcW: number,
-  srcH: number,
-  maxSide: number,
-): { width: number; height: number } {
-  const safeW = Math.max(16, srcW);
-  const safeH = Math.max(16, srcH);
-  const scale = Math.min(1, maxSide / Math.max(safeW, safeH));
-  const w = Math.max(16, Math.round((safeW * scale) / 2) * 2);
-  const h = Math.max(16, Math.round((safeH * scale) / 2) * 2);
-  return { width: w, height: h };
-}
-
-function peaksToLabCenters(
-  peaks: readonly NormalizedPeak[],
-  width: number,
-  height: number,
-): Point2D[] {
-  const dcX = Math.floor(width / 2);
-  const dcY = Math.floor(height / 2);
-  return peaks.map((p) => ({
-    x: (((dcX + Math.round(p.cyclesX)) % width) + width) % width,
-    y: (((dcY + Math.round(p.cyclesY)) % height) + height) % height,
-  }));
 }
 
 async function rgbaToPngBlob(
@@ -125,40 +107,12 @@ async function rgbaToPngBlob(
   });
 }
 
-async function decodeUploadToRgba(
-  file: File,
-  maxDim: number,
-): Promise<{ width: number; height: number; rgba: Uint8ClampedArray; name: string }> {
-  const url = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Could not decode selected image.'));
-      el.src = url;
-    });
-    const { width, height } = fitEvenDimensions(img.naturalWidth, img.naturalHeight, maxDim);
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) throw new Error('Canvas 2D unavailable.');
-    ctx.drawImage(img, 0, 0, width, height);
-    const data = ctx.getImageData(0, 0, width, height).data;
-    canvas.width = 0;
-    canvas.height = 0;
-    return {
-      width,
-      height,
-      rgba: new Uint8ClampedArray(data),
-      name: file.name || 'photo.png',
-    };
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
-
-export function PhotoCleanerWorkspace({ isActive = true, onSendToLab }: CameraTabProps) {
+export function PhotoCleanerWorkspace({
+  isActive = true,
+  onSendToLab,
+  onOpenGuide,
+  onOpenExperiment,
+}: PhotoCleanerWorkspaceProps) {
   const [cameraState, setCameraState] = useState<CameraLifecycleState>('idle');
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
   const [preset, setPreset] = useState<LivePreset>('low-light');
@@ -210,6 +164,7 @@ export function PhotoCleanerWorkspace({ isActive = true, onSendToLab }: CameraTa
   const lastDiagMsRef = useRef(0);
   const lastHudMsRef = useRef(0);
   const emaFpsRef = useRef<number | null>(null);
+  const uploadSeqRef = useRef(0);
 
   const configRef = useRef<LiveFilterConfig>({
     preset,
@@ -268,6 +223,7 @@ export function PhotoCleanerWorkspace({ isActive = true, onSendToLab }: CameraTa
       const client = new LiveCameraClient();
       client.setHandlers(
         (res) => {
+          if (!isActiveRef.current || capturedRef.current !== null) return;
           const now = performance.now();
           if (lastFrameDoneMsRef.current > 0) {
             const dt = now - lastFrameDoneMsRef.current;
@@ -323,6 +279,10 @@ export function PhotoCleanerWorkspace({ isActive = true, onSendToLab }: CameraTa
   const stopStream = useCallback(() => {
     permissionSeqRef.current++;
     stopLoop();
+    if (reprocessTimerRef.current !== null) {
+      window.clearTimeout(reprocessTimerRef.current);
+      reprocessTimerRef.current = null;
+    }
     if (streamRef.current) {
       for (const track of streamRef.current.getTracks()) {
         track.stop();
@@ -331,6 +291,11 @@ export function PhotoCleanerWorkspace({ isActive = true, onSendToLab }: CameraTa
     }
     if (videoRef.current) {
       videoRef.current.srcObject = null;
+    }
+    if (workCanvasRef.current) {
+      workCanvasRef.current.width = 0;
+      workCanvasRef.current.height = 0;
+      workCanvasRef.current = null;
     }
     clientRef.current?.dispose();
     clientRef.current = null;
@@ -460,6 +425,13 @@ export function PhotoCleanerWorkspace({ isActive = true, onSendToLab }: CameraTa
   const startCameraWithFacing = useCallback(
     async (targetFacing: 'environment' | 'user') => {
       setCameraError(null);
+      if (typeof window !== 'undefined' && window.isSecureContext === false) {
+        setCameraState('unavailable');
+        setCameraError(
+          'Live camera requires a secure HTTPS or localhost connection. Upload a photo instead.',
+        );
+        return;
+      }
       if (!navigator.mediaDevices?.getUserMedia) {
         setCameraState('unavailable');
         setCameraError('Camera access is not supported in this browser. Upload a photo instead.');
@@ -534,6 +506,10 @@ export function PhotoCleanerWorkspace({ isActive = true, onSendToLab }: CameraTa
       rawRgba: Uint8ClampedArray,
       width: number,
       height: number,
+      originalWidth: number,
+      originalHeight: number,
+      wasResized: boolean,
+      sourceKind: 'captured-still' | 'uploaded-photo',
       sourceName: string,
       cfg: LiveFilterConfig,
     ) => {
@@ -563,6 +539,10 @@ export function PhotoCleanerWorkspace({ isActive = true, onSendToLab }: CameraTa
         setCaptured({
           width: res.width,
           height: res.height,
+          originalWidth,
+          originalHeight,
+          wasResized,
+          sourceKind,
           rawRgba,
           restoredRgba,
           workerMs: res.workerMs,
@@ -586,6 +566,10 @@ export function PhotoCleanerWorkspace({ isActive = true, onSendToLab }: CameraTa
     rawRgba: Uint8ClampedArray;
     width: number;
     height: number;
+    originalWidth: number;
+    originalHeight: number;
+    wasResized: boolean;
+    sourceKind: 'captured-still' | 'uploaded-photo';
     sourceName: string;
   } | null>(null);
 
@@ -598,6 +582,10 @@ export function PhotoCleanerWorkspace({ isActive = true, onSendToLab }: CameraTa
       rawRgba: captured.rawRgba,
       width: captured.width,
       height: captured.height,
+      originalWidth: captured.originalWidth,
+      originalHeight: captured.originalHeight,
+      wasResized: captured.wasResized,
+      sourceKind: captured.sourceKind,
       sourceName: captured.sourceName,
     };
   }, [captured]);
@@ -616,6 +604,10 @@ export function PhotoCleanerWorkspace({ isActive = true, onSendToLab }: CameraTa
         latestStill.rawRgba,
         latestStill.width,
         latestStill.height,
+        latestStill.originalWidth,
+        latestStill.originalHeight,
+        latestStill.wasResized,
+        latestStill.sourceKind,
         latestStill.sourceName,
         {
           preset,
@@ -643,37 +635,49 @@ export function PhotoCleanerWorkspace({ isActive = true, onSendToLab }: CameraTa
       setCameraError('Video stream is not ready to capture.');
       return;
     }
-    const { width, height } = fitEvenDimensions(video.videoWidth, video.videoHeight, MAX_CAPTURE_DIM);
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) {
-      setCameraError('Canvas 2D unavailable.');
-      return;
+    try {
+      const frame = captureRgbaFromVideo(video, MAX_CAPTURE_DIM, 'camera_capture.png');
+      await runStillProcess(
+        frame.rgba,
+        frame.width,
+        frame.height,
+        frame.originalWidth,
+        frame.originalHeight,
+        frame.wasResized,
+        'captured-still',
+        frame.name,
+        configRef.current,
+      );
+    } catch (err) {
+      setCameraError(err instanceof Error ? err.message : 'Failed to capture frame.');
     }
-    ctx.drawImage(video, 0, 0, width, height);
-    const rawRgba = new Uint8ClampedArray(ctx.getImageData(0, 0, width, height).data);
-    canvas.width = 0;
-    canvas.height = 0;
-    await runStillProcess(rawRgba, width, height, 'camera_capture.png', configRef.current);
   };
 
   const handleUploadFile = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    const seq = ++uploadSeqRef.current;
     setCameraError(null);
     try {
-      const decoded = await decodeUploadToRgba(file, MAX_CAPTURE_DIM);
+      const decoded = await loadRgbaImageFromFile(file, MAX_CAPTURE_DIM, {
+        evenDimensions: true,
+        minDimension: 8,
+      });
+      if (seq !== uploadSeqRef.current) return;
       await runStillProcess(
         decoded.rgba,
         decoded.width,
         decoded.height,
+        decoded.originalWidth,
+        decoded.originalHeight,
+        decoded.wasResized,
+        'uploaded-photo',
         decoded.name,
         configRef.current,
       );
     } catch (err) {
+      if (seq !== uploadSeqRef.current) return;
       setCameraError(err instanceof Error ? err.message : 'Failed to load photo.');
     }
   };
@@ -724,54 +728,84 @@ export function PhotoCleanerWorkspace({ isActive = true, onSendToLab }: CameraTa
 
   const handleFreezeToLab = () => {
     if (!onSendToLab) return;
+    const isPeriodicMode = preset === 'anti-moire';
+
     if (captured) {
       const gray = normalizeGrayscaleFromRGBA(captured.rawRgba, captured.width, captured.height);
-      const peaks = lockedPeaks ?? captured.peaks;
-      const centers = peaksToLabCenters(peaks, captured.width, captured.height);
+      const peaks = isPeriodicMode
+        ? lockedPeaks ?? (captured.processedPreset === 'anti-moire' ? captured.peaks : [])
+        : [];
+      const centers = isPeriodicMode ? peaksToLabCenters(peaks, captured.width, captured.height) : [];
+      const suggestedNotchSigma = isPeriodicMode
+        ? mapLiveSigmaToLab(
+            notchSigma,
+            captured.width,
+            captured.height,
+            captured.diagnostics.fftW,
+            captured.diagnostics.fftH,
+          )
+        : null;
       stopStream();
       setAnalyzerOpen(false);
       onSendToLab({
         image: {
           ...gray,
           name: captured.sourceName,
-          originalWidth: captured.width,
-          originalHeight: captured.height,
-          wasResized: false,
+          originalWidth: captured.originalWidth,
+          originalHeight: captured.originalHeight,
+          wasResized: captured.wasResized,
         },
         centers,
-        notchSigma,
+        suggestedNotchSigma,
+        provenance: {
+          sourceWorkspace: 'cleaner',
+          sourceKind: captured.sourceKind,
+          sourcePreset: preset,
+          notchType: isPeriodicMode ? notchType : undefined,
+          butterworthOrder: isPeriodicMode && notchType === 'butterworth' ? butterworthOrder : undefined,
+          liveNotchSigma: isPeriodicMode ? notchSigma : undefined,
+          liveFftSize: { width: captured.diagnostics.fftW, height: captured.diagnostics.fftH },
+          peaksLocked: isPeriodicMode ? lockedPeaks !== null : undefined,
+        },
       });
       return;
     }
 
     const video = videoRef.current;
     if (!video || video.videoWidth < 16 || video.videoHeight < 16) return;
-    const { width, height } = fitEvenDimensions(video.videoWidth, video.videoHeight, MAX_CAPTURE_DIM);
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return;
-    ctx.drawImage(video, 0, 0, width, height);
-    const rgba = ctx.getImageData(0, 0, width, height).data;
-    canvas.width = 0;
-    canvas.height = 0;
+    const frame = captureRgbaFromVideo(video, MAX_CAPTURE_DIM, 'frozen_camera.png');
+    const gray = normalizeGrayscaleFromRGBA(frame.rgba, frame.width, frame.height);
+    const peaks = isPeriodicMode ? lockedPeaks ?? latestPeaksRef.current : [];
+    const centers = isPeriodicMode ? peaksToLabCenters(peaks, frame.width, frame.height) : [];
+    const liveFftSize = diagnostics
+      ? { width: diagnostics.fftW, height: diagnostics.fftH }
+      : { width: perfProfile.resolution, height: perfProfile.resolution };
+    const suggestedNotchSigma = isPeriodicMode
+      ? mapLiveSigmaToLab(notchSigma, displayWidth, displayHeight, liveFftSize.width, liveFftSize.height)
+      : null;
 
-    const gray = normalizeGrayscaleFromRGBA(rgba, width, height);
-    const peaks = lockedPeaks ?? latestPeaksRef.current;
-    const centers = peaksToLabCenters(peaks, width, height);
     stopStream();
     setAnalyzerOpen(false);
     onSendToLab({
       image: {
         ...gray,
-        name: 'frozen_camera.png',
-        originalWidth: width,
-        originalHeight: height,
-        wasResized: false,
+        name: frame.name,
+        originalWidth: frame.originalWidth,
+        originalHeight: frame.originalHeight,
+        wasResized: frame.wasResized,
       },
       centers,
-      notchSigma,
+      suggestedNotchSigma,
+      provenance: {
+        sourceWorkspace: 'cleaner',
+        sourceKind: 'live-frame',
+        sourcePreset: preset,
+        notchType: isPeriodicMode ? notchType : undefined,
+        butterworthOrder: isPeriodicMode && notchType === 'butterworth' ? butterworthOrder : undefined,
+        liveNotchSigma: isPeriodicMode ? notchSigma : undefined,
+        liveFftSize,
+        peaksLocked: isPeriodicMode ? lockedPeaks !== null : undefined,
+      },
     });
   };
 
@@ -795,9 +829,9 @@ export function PhotoCleanerWorkspace({ isActive = true, onSendToLab }: CameraTa
   const statusText = capturing
     ? 'WORKING...'
     : captured
-      ? `PHOTO ${captured.width}x${captured.height}${moireSuffix}`
+      ? `PHOTO ${captured.width}x${captured.height}${captured.wasResized ? ` (from ${captured.originalWidth}x${captured.originalHeight})` : ''}${moireSuffix}`
       : streamActive
-        ? `LIVE ${perfProfile.resolution}px${liveFps !== null ? ` · ${liveFps.toFixed(0)} fps` : ''}${moireSuffix}`
+        ? `LIVE ${perfProfile.resolution}px · ${liveFps !== null ? `${liveFps.toFixed(0)} fps` : '--'} / ${perfProfile.maxFps} cap${moireSuffix}`
         : 'READY';
 
   const showNoMoireNotice =
@@ -810,12 +844,11 @@ export function PhotoCleanerWorkspace({ isActive = true, onSendToLab }: CameraTa
 
   return (
     <section
-      id="panel-camera"
-      role="tabpanel"
-      aria-labelledby="tab-camera"
+      id="panel-cleaner"
+      aria-label="Photo Cleaner"
       className="camera-workspace"
     >
-      <h2 className="sr-only">Camera Photo Cleaner</h2>
+      <h2 className="sr-only">Photo Cleaner</h2>
 
       {/* Hidden native video decoder element (playsInline + muted required for iOS Safari) */}
       <video ref={videoRef} playsInline muted className="sr-only" aria-hidden="true" />
@@ -824,7 +857,7 @@ export function PhotoCleanerWorkspace({ isActive = true, onSendToLab }: CameraTa
         ref={uploadInputRef}
         id={uploadInputId}
         type="file"
-        accept="image/png,image/jpeg,image/webp"
+        accept=".png,.jpg,.jpeg,.webp,.pgm,image/png,image/jpeg,image/webp"
         className="sr-only"
         onChange={handleUploadFile}
       />
@@ -1039,7 +1072,12 @@ export function PhotoCleanerWorkspace({ isActive = true, onSendToLab }: CameraTa
           {captured && onSendToLab ? (
             <div className="camera-still-footer">
               <span className="mono-value camera-still-meta">
-                {captured.width}x{captured.height} px · {captured.workerMs.toFixed(1)} ms
+                {captured.width}x{captured.height} px
+                {captured.wasResized
+                  ? ` (resized from ${captured.originalWidth}x${captured.originalHeight})`
+                  : ''}
+                {' · '}
+                {captured.workerMs.toFixed(1)} ms
               </span>
               <div className="camera-still-links">
                 <button
@@ -1054,8 +1092,36 @@ export function PhotoCleanerWorkspace({ isActive = true, onSendToLab }: CameraTa
                   className="btn btn-compact"
                   onClick={handleFreezeToLab}
                 >
-                  Open in Photo Lab
+                  Analyze in Restoration Lab
                 </button>
+              </div>
+            </div>
+          ) : null}
+
+          {onOpenGuide || onOpenExperiment ? (
+            <div className="camera-still-footer">
+              <span className="camera-still-meta">
+                Local browser processing · Results depend on scene and noise characteristics
+              </span>
+              <div className="camera-still-links">
+                {onOpenExperiment ? (
+                  <button
+                    type="button"
+                    className="btn btn-compact"
+                    onClick={onOpenExperiment}
+                  >
+                    Synthetic Experiment
+                  </button>
+                ) : null}
+                {onOpenGuide ? (
+                  <button
+                    type="button"
+                    className="btn btn-compact"
+                    onClick={onOpenGuide}
+                  >
+                    Theory &amp; Guide
+                  </button>
+                ) : null}
               </div>
             </div>
           ) : null}

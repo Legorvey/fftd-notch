@@ -72,6 +72,10 @@ export type WorkerRequest =
       clean: Float64Array;
       mode: 'real' | 'simulation';
       notchSigma: number;
+      u?: number;
+      v?: number;
+      amplitude?: number;
+      blurSigma?: number;
     }
   | {
       id: number;
@@ -486,12 +490,34 @@ export function processWorkerRequest(req: WorkerRequest): WorkerResponse {
         throw new Error('Sigma notch harus lebih besar dari 0 dan tidak melebihi 50.');
       }
       if (req.mode === 'simulation') {
-        const u = Math.min(24, Math.max(4, Math.floor(req.width / 20)), Math.max(1, Math.floor(req.width / 2) - 1));
-        const v = Math.min(30, Math.max(4, Math.floor(req.height / 17)), Math.max(1, Math.floor(req.height / 2) - 1));
-        const components: SinusoidComponent[] = [
-          { u, v: 0, amplitude: 0.06, phase: 0 },
-          { u: 0, v, amplitude: 0.06, phase: 0 },
-        ];
+        const maxU = Math.max(1, Math.floor(req.width / 2) - 1);
+        const maxV = Math.max(1, Math.floor(req.height / 2) - 1);
+        const defaultU = Math.min(24, Math.max(4, Math.floor(req.width / 20)), maxU);
+        const defaultV = Math.min(30, Math.max(4, Math.floor(req.height / 17)), maxV);
+        const u =
+          req.u !== undefined && Number.isFinite(req.u)
+            ? Math.min(maxU, Math.max(-maxU, Math.trunc(req.u)))
+            : defaultU;
+        const v =
+          req.v !== undefined && Number.isFinite(req.v)
+            ? Math.min(maxV, Math.max(-maxV, Math.trunc(req.v)))
+            : defaultV;
+        const amplitude =
+          req.amplitude !== undefined && Number.isFinite(req.amplitude)
+            ? Math.min(0.5, Math.max(0.005, req.amplitude))
+            : 0.06;
+        const blurSigma =
+          req.blurSigma !== undefined && Number.isFinite(req.blurSigma)
+            ? Math.min(20, Math.max(0, req.blurSigma))
+            : 1.2;
+
+        const components: SinusoidComponent[] = [];
+        if (u !== 0) components.push({ u, v: 0, amplitude, phase: 0 });
+        if (v !== 0) components.push({ u: 0, v, amplitude, phase: 0 });
+        if (components.length === 0) {
+          components.push({ u: defaultU, v: 0, amplitude, phase: 0 });
+        }
+
         const { noisy } = addPeriodicNoise(req.clean, req.width, req.height, components);
         const centers = knownNotchCenters(req.width, req.height, components);
         const { fShiftRe, fShiftIm, spectrum } = fftSpectrum(noisy, req.width, req.height);
@@ -504,7 +530,7 @@ export function processWorkerRequest(req: WorkerRequest): WorkerResponse {
           req.notchSigma,
           true,
         );
-        const blurred = gaussianBlur(noisy, req.width, req.height, 1.2);
+        const blurred = gaussianBlur(noisy, req.width, req.height, blurSigma);
         const metrics = {
           noCorrection: calculateMetrics(req.clean, noisy, req.width, req.height),
           gaussianBlur: calculateMetrics(req.clean, blurred, req.width, req.height),

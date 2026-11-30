@@ -2,14 +2,16 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject 
 import * as Dialog from '@radix-ui/react-dialog';
 import { motion } from 'motion/react';
 import { MOTION_SPRING } from '../motion/tokens';
+import type { LabTab, WorkspaceId } from '../utils/navigation';
 
-export type ActiveTab = 'lab' | 'camera' | 'experiment' | 'guide';
+export type ActiveTab = LabTab;
 export type ThemeMode = 'dark' | 'light';
 export type QuickSampleKind = 'camera_periodic' | 'boy_noisy';
 
 interface SidebarProps {
-  activeTab: ActiveTab;
-  onSelectTab: (tab: ActiveTab) => void;
+  activeTab: LabTab;
+  onSelectTab: (tab: LabTab) => void;
+  onSelectWorkspace?: (workspace: WorkspaceId) => void;
   onQuickSample: (sample: QuickSampleKind) => void;
   collapsed: boolean;
   onToggleCollapse: () => void;
@@ -21,7 +23,7 @@ interface SidebarProps {
 }
 
 interface NavItem {
-  id: ActiveTab;
+  id: LabTab;
   label: string;
   shortLabel: string;
   keywords: string;
@@ -29,12 +31,12 @@ interface NavItem {
 
 const NAV_ITEMS: ReadonlyArray<NavItem> = [
   { id: 'lab', label: 'Restoration Lab', shortLabel: 'Lab', keywords: 'fft notch restorasi unggah pgm' },
-  { id: 'camera', label: 'Kamera Web', shortLabel: 'Kamera', keywords: 'webcam foto simulasi' },
+  { id: 'simulation', label: 'Simulasi Kamera', shortLabel: 'Simulasi', keywords: 'kamera webcam foto simulasi periodik' },
   { id: 'experiment', label: 'Eksperimen Sinusoid', shortLabel: 'Sinusoid', keywords: 'sinusoid sigma psnr ssim' },
   { id: 'guide', label: 'Petunjuk & Teori', shortLabel: 'Petunjuk', keywords: 'teori rumus bantuan panduan' },
 ];
 
-function NavIcon({ id }: { id: ActiveTab }) {
+function NavIcon({ id }: { id: LabTab }) {
   if (id === 'lab') {
     return (
       <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
@@ -45,7 +47,7 @@ function NavIcon({ id }: { id: ActiveTab }) {
       </svg>
     );
   }
-  if (id === 'camera') {
+  if (id === 'simulation') {
     return (
       <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
         <path
@@ -82,8 +84,9 @@ function NavIcon({ id }: { id: ActiveTab }) {
 }
 
 interface SidebarContentProps {
-  activeTab: ActiveTab;
-  onSelectTab: (tab: ActiveTab) => void;
+  activeTab: LabTab;
+  onSelectTab: (tab: LabTab) => void;
+  onSelectWorkspace?: (workspace: WorkspaceId) => void;
   onQuickSample: (sample: QuickSampleKind) => void;
   collapsed: boolean;
   onToggleCollapse: () => void;
@@ -99,6 +102,7 @@ interface SidebarContentProps {
 function SidebarContent({
   activeTab,
   onSelectTab,
+  onSelectWorkspace,
   onQuickSample,
   collapsed,
   onToggleCollapse,
@@ -227,6 +231,36 @@ function SidebarContent({
       ) : null}
 
       <div className="sidebar-scroll">
+        {isDrawer && onSelectWorkspace ? (
+          <div className="sidebar-group">
+            <div className="sidebar-group-label">Pengalaman</div>
+            <div className="drawer-workspace-switch">
+              <button
+                type="button"
+                className="btn btn-compact btn-toggle"
+                aria-pressed="true"
+                onClick={() => {
+                  onSelectWorkspace('lab');
+                  onCloseMobile();
+                }}
+              >
+                Restoration Lab
+              </button>
+              <button
+                type="button"
+                className="btn btn-compact btn-toggle"
+                aria-pressed="false"
+                onClick={() => {
+                  onSelectWorkspace('cleaner');
+                  onCloseMobile();
+                }}
+              >
+                Photo Cleaner
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         <div className="sidebar-group">
           {!isCompact ? <div className="sidebar-group-label">Ruang Kerja</div> : null}
           <nav aria-label={isDrawer ? 'Menu navigasi mobile' : 'Menu utama laboratorium'}>
@@ -394,6 +428,7 @@ function SidebarContent({
 export function Sidebar({
   activeTab,
   onSelectTab,
+  onSelectWorkspace,
   onQuickSample,
   collapsed,
   onToggleCollapse,
@@ -474,6 +509,7 @@ export function Sidebar({
             <SidebarContent
               activeTab={activeTab}
               onSelectTab={onSelectTab}
+              onSelectWorkspace={onSelectWorkspace}
               onQuickSample={onQuickSample}
               collapsed={false}
               onToggleCollapse={onToggleCollapse}

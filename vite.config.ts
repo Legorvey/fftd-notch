@@ -6,7 +6,8 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: 'autoUpdate',
+      // Prompt/passive activation avoids interrupting active camera capture or discarding unsaved work.
+      registerType: 'prompt',
       // Use external script registration to stay strictly compliant with vercel.json CSP (script-src 'self').
       injectRegister: 'script',
       includeAssets: [
@@ -19,10 +20,10 @@ export default defineConfig({
         'samples/boy_noisy.pgm',
       ],
       manifest: {
-        name: 'Photo Cleaner',
-        short_name: 'Photo Cleaner',
+        name: 'FFTD Notch — Restoration Lab & Photo Cleaner',
+        short_name: 'FFTD Notch',
         description:
-          'Clean dark grain, repeating screen lines, and speckles from photos directly on your device.',
+          'Local browser image restoration platform combining the FFT 2D scientific Restoration Lab and real-time Photo Cleaner.',
         theme_color: '#090b0e',
         background_color: '#090b0e',
         display: 'standalone',
@@ -40,14 +41,34 @@ export default defineConfig({
             src: '/pwa-512x512.png',
             sizes: '512x512',
             type: 'image/png',
-            purpose: 'any maskable',
+            purpose: 'any',
+          },
+          {
+            src: '/pwa-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable',
+          },
+        ],
+        shortcuts: [
+          {
+            name: 'Restoration Lab',
+            short_name: 'Lab',
+            url: '/lab',
+          },
+          {
+            name: 'Photo Cleaner',
+            short_name: 'Cleaner',
+            url: '/cleaner',
           },
         ],
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,pgm}'],
+        globIgnores: ['**/samples/lenna.pgm'],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         navigateFallback: '/index.html',
+        navigateFallbackDenylist: [/^\/(?:assets|samples)\//, /\/[^/?]+\.[^/]+$/],
       },
     }),
   ],
@@ -55,8 +76,6 @@ export default defineConfig({
     format: 'es',
   },
   build: {
-    outDir: 'dist',
-    sourcemap: false,
     target: 'es2022',
   },
 });

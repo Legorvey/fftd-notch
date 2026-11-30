@@ -7,6 +7,7 @@ export class LiveCameraClient {
   private worker: Worker | null = null;
   private workerUnavailable = false;
   private frameInFlight = false;
+  private generation = 0;
   private nextFrameId = 1;
   private nextCaptureId = 1;
   private onFrame: FrameCallback | null = null;
@@ -94,10 +95,13 @@ export class LiveCameraClient {
     this.frameInFlight = true;
 
     if (!worker) {
+      const gen = this.generation;
       void import('./liveCameraProcessor').then(({ LiveCameraEngine }) => {
+        if (gen !== this.generation) return;
         const fallback = new LiveCameraEngine();
         const res = fallback.handleRequest({ type: 'processFrame', frameId, ...params });
         this.frameInFlight = false;
+        if (gen !== this.generation) return;
         if (res?.type === 'frameResult') this.onFrame?.(res);
         else if (res?.type === 'error') this.onError?.(res.message);
       });
@@ -159,6 +163,7 @@ export class LiveCameraClient {
   }
 
   dispose(): void {
+    this.generation++;
     this.frameInFlight = false;
     this.rejectAllCaptures(new Error('Live worker stopped.'));
     if (this.worker) {

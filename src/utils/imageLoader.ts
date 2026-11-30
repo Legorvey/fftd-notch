@@ -8,6 +8,16 @@ export interface LoadedImageResult extends GrayscaleImage {
   wasResized: boolean;
 }
 
+export interface LoadedRgbaImageResult {
+  width: number;
+  height: number;
+  rgba: Uint8ClampedArray;
+  name: string;
+  originalWidth: number;
+  originalHeight: number;
+  wasResized: boolean;
+}
+
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 export const DEFAULT_MAX_DIMENSION = 1024;
 export const MAX_DECODE_DIMENSION = 8192;
@@ -417,4 +427,206 @@ export async function loadImageFromUrl(
 
   sampleCache.set(cacheKey, { ...result, data: new Float64Array(result.data) });
   return result;
+}
+
+export function fitEvenDimensions(
+  srcW: number,
+  srcH: number,
+  maxSide: number,
+): { width: number; height: number } {
+  const safeW = Math.max(8, srcW);
+  const safeH = Math.max(8, srcH);
+  const scale = Math.min(1, maxSide / Math.max(safeW, safeH));
+  const w = Math.max(8, Math.round((safeW * scale) / 2) * 2);
+  const h = Math.max(8, Math.round((safeH * scale) / 2) * 2);
+  return { width: w, height: h };
+}
+
+function computeTargetDimensions(
+  originalWidth: number,
+  originalHeight: number,
+  maxDimension: number | null,
+  evenDimensions: boolean,
+): { width: number; height: number; wasResized: boolean } {
+  const effectiveCap =
+    maxDimension === null
+      ? MAX_PROCESS_DIMENSION
+      : Math.min(maxDimension, MAX_PROCESS_DIMENSION);
+
+  if (evenDimensions) {
+    const fitted = fitEvenDimensions(originalWidth, originalHeight, effectiveCap);
+    return {
+      width: fitted.width,
+      height: fitted.height,
+      wasResized: fitted.width !== originalWidth || fitted.height !== originalHeight,
+    };
+  }
+
+  if (originalWidth > effectiveCap || originalHeight > effectiveCap) {
+    const scale = effectiveCap / Math.max(originalWidth, originalHeight);
+    const width = Math.max(4, Math.round(originalWidth * scale));
+    const height = Math.max(4, Math.round(originalHeight * scale));
+    return { width, height, wasResized: true };
+  }
+
+  return { width: originalWidth, height: originalHeight, wasResized: false };
+}
+
+export function rasterizeCanvasSourceToRgba(
+  source: CanvasImageSource,
+  originalWidth: number,
+  originalHeight: number,
+  name: string,
+  maxDimension: number | null = DEFAULT_MAX_DIMENSION,
+  options?: { evenDimensions?: boolean; minDimension?: number },
+): LoadedRgbaImageResult {
+  const minDim = options?.minDimension ?? 4;
+  if (originalWidth < minDim || originalHeight < minDim) {
+    throw new Error(`Ukuran gambar terlalu kecil (minimal ${minDim} x ${minDim} piksel).`);
+  }
+  if (
+    originalWidth > MAX_DECODE_DIMENSION ||
+    originalHeight > MAX_DECODE_DIMENSION ||
+    originalWidth * originalHeight > MAX_DECODE_PIXELS
+  ) {
+    throw new Error(
+      `Dimensi gambar (${originalWidth} x ${originalHeight} px) melebihi batas aman pemrosesan browser.`,
+    );
+  }
+
+  const { width: targetWidth, height: targetHeight, wasResized } = computeTargetDimensions(
+    originalWidth,
+    originalHeight,
+    maxDimension,
+    Boolean(options?.evenDimensions),
+  );
+
+  const canvas = document.createElement('canvas');
+  canvas.width = targetWidth;
+  canvas.height = targetHeight;
+  try {
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      throw new Error('Canvas 2D tidak tersedia pada browser ini.');
+    }
+    ctx.drawImage(source, 0, 0, targetWidth, targetHeight);
+    let imageData: ImageData;
+    try {
+      imageData = ctx.getImageData(0, 0, targetWidth, targetHeight);
+    } catch {
+      throw new Error('Gagal membaca piksel gambar dari kanvas. Coba ukuran gambar lebih kecil.');
+    }
+    return {
+      width: targetWidth,
+      height: targetHeight,
+      rgba: new Uint8ClampedArray(imageData.data),
+      name: sanitizeDisplayName(name),
+      originalWidth,
+      originalHeight,
+      wasResized,
+    };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
+export function captureRgbaFromVideo(
+  video: HTMLVideoElement,
+  maxDimension: number | null = DEFAULT_MAX_DIMENSION,
+  name = 'camera_capture.png',
+): LoadedRgbaImageResult {
+  return rasterizeCanvasSourceToRgba(
+    video,
+    video.videoWidth,
+    video.videoHeight,
+    name,
+    maxDimension,
+    { evenDimensions: true, minDimension: 16 },
+  );
+}
+
+export async function loadRgbaImageFromFile(
+  file: File,
+  maxDimension: number | null = DEFAULT_MAX_DIMENSION,
+  options?: { evenDimensions?: boolean; minDimension?: number },
+): Promise<LoadedRgbaImageResult> {
+  const minDim = options?.minDimension ?? 4;
+  if (file.size === 0) {
+    throw new Error('Berkas gambar kosong.');
+  }
+  if (file.size > MAX_UPLOAD_BYTES) {
+    throw new Error('Ukuran berkas melebihi batas 20 MB.');
+  }
+
+  const headerSlice = new Uint8Array(await file.slice(0, 65536).arrayBuffer());
+  const header = inspectImageHeader(headerSlice);
+  if (header.width < minDim || header.height < minDim) {
+    throw new Error(`Ukuran gambar terlalu kecil (minimal ${minDim} x ${minDim} piksel).`);
+  }
+  if (
+    header.width > MAX_DECODE_DIMENSION ||
+    header.height > MAX_DECODE_DIMENSION ||
+    header.width * header.height > MAX_DECODE_PIXELS
+  ) {
+    throw new Error(
+      `Dimensi gambar (${header.width} x ${header.height} px) melebihi batas aman pemrosesan (${MAX_DECODE_DIMENSION} px).`,
+    );
+  }
+
+  if (header.format === 'pgm') {
+    const fullBytes = new Uint8Array(await file.arrayBuffer());
+    const gray = decodePgmBytes(fullBytes, file.name, maxDimension);
+    let outW = gray.width;
+    let outH = gray.height;
+    let outData = gray.data;
+    let wasResized = gray.wasResized;
+    if (options?.evenDimensions && (outW % 2 !== 0 || outH % 2 !== 0)) {
+      const evenW = Math.max(8, outW - (outW % 2));
+      const evenH = Math.max(8, outH - (outH % 2));
+      const cropped = new Float64Array(evenW * evenH);
+      for (let y = 0; y < evenH; y++) {
+        for (let x = 0; x < evenW; x++) {
+          cropped[y * evenW + x] = outData[y * outW + x]!;
+        }
+      }
+      outW = evenW;
+      outH = evenH;
+      outData = cropped;
+      wasResized = true;
+    }
+    const rgba = new Uint8ClampedArray(outW * outH * 4);
+    for (let i = 0; i < outW * outH; i++) {
+      const v = Math.min(255, Math.max(0, Math.round(outData[i]! * 255)));
+      const o = i << 2;
+      rgba[o] = v;
+      rgba[o + 1] = v;
+      rgba[o + 2] = v;
+      rgba[o + 3] = 255;
+    }
+    return {
+      width: outW,
+      height: outH,
+      rgba,
+      name: gray.name,
+      originalWidth: gray.originalWidth,
+      originalHeight: gray.originalHeight,
+      wasResized,
+    };
+  }
+
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await decodeImageElement(url);
+    return rasterizeCanvasSourceToRgba(
+      img,
+      img.naturalWidth,
+      img.naturalHeight,
+      file.name,
+      maxDimension,
+      options,
+    );
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }

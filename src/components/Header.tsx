@@ -1,8 +1,11 @@
 import type { RefObject } from 'react';
-import type { ActiveTab, ThemeMode } from './Sidebar';
+import type { LabTab, WorkspaceId } from '../utils/navigation';
+import type { ThemeMode } from './Sidebar';
 
 interface HeaderProps {
-  activeTab: ActiveTab;
+  workspace: WorkspaceId;
+  onSelectWorkspace: (workspace: WorkspaceId) => void;
+  labTab: LabTab;
   theme: ThemeMode;
   onToggleTheme: () => void;
   reducedMotion: boolean;
@@ -14,15 +17,17 @@ interface HeaderProps {
   mobileTriggerRef: RefObject<HTMLButtonElement | null>;
 }
 
-const TAB_TITLES: Record<ActiveTab, string> = {
+const LAB_TAB_TITLES: Record<LabTab, string> = {
   lab: 'Restoration Lab',
-  camera: 'Kamera Web',
+  simulation: 'Simulasi Kamera',
   experiment: 'Eksperimen Sinusoid',
   guide: 'Petunjuk & Teori',
 };
 
 export function Header({
-  activeTab,
+  workspace,
+  onSelectWorkspace,
+  labTab,
   theme,
   onToggleTheme,
   reducedMotion,
@@ -33,41 +38,68 @@ export function Header({
   onOpenMobile,
   mobileTriggerRef,
 }: HeaderProps) {
+  const showGuideShortcut = workspace !== 'lab' || labTab !== 'guide';
+
   return (
     <header className="top-bar">
       <div className="top-bar-left">
-        <button
-          ref={mobileTriggerRef}
-          type="button"
-          className="btn btn-compact mobile-menu-trigger"
-          onClick={onOpenMobile}
-          aria-expanded={mobileOpen}
-          aria-controls="mobile-nav-drawer"
-        >
-          <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-            <path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-          </svg>
-          <span>Menu</span>
-        </button>
+        {workspace === 'lab' ? (
+          <button
+            ref={mobileTriggerRef}
+            type="button"
+            className="btn btn-compact mobile-menu-trigger"
+            onClick={onOpenMobile}
+            aria-expanded={mobileOpen}
+            aria-controls="mobile-nav-drawer"
+          >
+            <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+            </svg>
+            <span>Menu</span>
+          </button>
+        ) : null}
 
         <div className="breadcrumb" aria-label="Lokasi halaman saat ini">
           <h1 className="top-bar-title">FFTD Notch</h1>
-          <span className="breadcrumb-sep" aria-hidden="true">
-            /
-          </span>
-          <span className="breadcrumb-current">{TAB_TITLES[activeTab]}</span>
+          {workspace === 'lab' ? (
+            <>
+              <span className="breadcrumb-sep" aria-hidden="true">
+                /
+              </span>
+              <span className="breadcrumb-current">{LAB_TAB_TITLES[labTab]}</span>
+            </>
+          ) : null}
         </div>
       </div>
 
+      <nav className="workspace-switcher" aria-label="Workspace switcher">
+        <button
+          type="button"
+          className={`workspace-switch-btn${workspace === 'lab' ? ' is-active' : ''}`}
+          aria-current={workspace === 'lab' ? 'page' : undefined}
+          onClick={() => onSelectWorkspace('lab')}
+        >
+          Restoration Lab
+        </button>
+        <button
+          type="button"
+          className={`workspace-switch-btn${workspace === 'cleaner' ? ' is-active' : ''}`}
+          aria-current={workspace === 'cleaner' ? 'page' : undefined}
+          onClick={() => onSelectWorkspace('cleaner')}
+        >
+          Photo Cleaner
+        </button>
+      </nav>
+
       <div className="top-bar-right">
-        {activeTab !== 'guide' ? (
+        {showGuideShortcut ? (
           <button
             type="button"
             className="btn btn-compact header-help-btn"
             onClick={onOpenGuide}
-            aria-label="Buka Petunjuk dan Teori"
+            aria-label={workspace === 'cleaner' ? 'Open Guide & Theory' : 'Buka Petunjuk dan Teori'}
           >
-            <span>Panduan</span>
+            <span>{workspace === 'cleaner' ? 'Guide' : 'Panduan'}</span>
           </button>
         ) : null}
 

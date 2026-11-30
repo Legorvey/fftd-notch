@@ -11,6 +11,7 @@ import {
   loadImageFromUrl,
   type LoadedImageResult,
 } from '../utils/imageLoader';
+import type { LabHandoffProvenance, LabHandoffRequest } from '../utils/handoff';
 import { dspClient, SupersededRequestError } from '../workers/dspClient';
 import { CanvasFigure } from './CanvasFigure';
 import { ComparisonViewer } from './ComparisonViewer';
@@ -40,7 +41,9 @@ function sameOrSymmetric(
 interface RestorationLabTabProps {
   isActive?: boolean;
   quickSampleRequest?: { id: number; kind: 'camera_periodic' | 'boy_noisy' } | null;
+  labHandoffRequest?: LabHandoffRequest | null;
   onOpenGuide?: () => void;
+  onOpenCleaner?: () => void;
   onHasImageChange?: (hasImage: boolean) => void;
   scrollContainerRef?: RefObject<HTMLElement | null>;
   reducedMotion?: boolean;
@@ -49,7 +52,9 @@ interface RestorationLabTabProps {
 export function RestorationLabTab({
   isActive = true,
   quickSampleRequest = null,
+  labHandoffRequest = null,
   onOpenGuide,
+  onOpenCleaner,
   onHasImageChange,
   scrollContainerRef,
   reducedMotion = false,
@@ -81,11 +86,14 @@ export function RestorationLabTab({
   const [referenceError, setReferenceError] = useState<string | null>(null);
   const [manualError, setManualError] = useState<string | null>(null);
   const [dragTarget, setDragTarget] = useState<'corrupted' | 'reference' | null>(null);
+  const [pendingHandoff, setPendingHandoff] = useState<LabHandoffRequest | null>(null);
+  const [handoffProvenance, setHandoffProvenance] = useState<LabHandoffProvenance | null>(null);
 
   const sourceSeqRef = useRef(0);
   const analyzeSeqRef = useRef(0);
   const restoreSeqRef = useRef(0);
   const lastConsumedRequestIdRef = useRef<number | null>(null);
+  const lastConsumedHandoffIdRef = useRef<number | null>(null);
   const corruptedInputRef = useRef<HTMLInputElement | null>(null);
   const referenceInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -136,6 +144,8 @@ export function RestorationLabTab({
     setErrorMessage(null);
     setReferenceError(null);
     setManualError(null);
+    setPendingHandoff(null);
+    setHandoffProvenance(null);
     setReference(null);
     if (referenceInputRef.current) referenceInputRef.current.value = '';
     setAutoMode(true);
@@ -157,6 +167,8 @@ export function RestorationLabTab({
     setErrorMessage(null);
     setReferenceError(null);
     setManualError(null);
+    setPendingHandoff(null);
+    setHandoffProvenance(null);
     setAutoMode(false);
     setAnalyzing(true);
     try {
@@ -190,9 +202,42 @@ export function RestorationLabTab({
     }
   }, [quickSampleRequest, handleLoadSample, handleLoadBoyNoisySample]);
 
+  const applyHandoff = useCallback(
+    (req: LabHandoffRequest) => {
+      sourceSeqRef.current++;
+      setErrorMessage(null);
+      setReferenceError(null);
+      setManualError(null);
+      setReference(null);
+      setAutoMode(false);
+      if (req.suggestedNotchSigma !== null) {
+        setNotchSigma(req.suggestedNotchSigma);
+      }
+      if (referenceInputRef.current) referenceInputRef.current.value = '';
+      setCorrupted(req.image);
+      setHandoffProvenance(req.provenance);
+      setPendingHandoff(null);
+      void analyzeImage(req.image, req.centers);
+    },
+    [analyzeImage],
+  );
+
+  useEffect(() => {
+    if (!labHandoffRequest) return;
+    if (lastConsumedHandoffIdRef.current === labHandoffRequest.id) return;
+    lastConsumedHandoffIdRef.current = labHandoffRequest.id;
+    if (corrupted) {
+      setPendingHandoff(labHandoffRequest);
+    } else {
+      applyHandoff(labHandoffRequest);
+    }
+  }, [labHandoffRequest, corrupted, applyHandoff]);
+
   const loadCorruptedFile = async (file: File) => {
     const loadSeq = ++sourceSeqRef.current;
     setErrorMessage(null);
+    setPendingHandoff(null);
+    setHandoffProvenance(null);
     try {
       const loaded = await loadImageFromFile(file, limitResolution ? DEFAULT_MAX_DIMENSION : null);
       if (loadSeq !== sourceSeqRef.current) return;
@@ -489,6 +534,64 @@ export function RestorationLabTab({
         aria-label="Pilih referensi bersih opsional (PNG, JPG, WebP, PGM)"
         onChange={handleReferenceUpload}
       />
+
+      {pendingHandoff ? (
+        <div className="status-banner status-banner-warn handoff-banner" role="alert">
+          <div>
+            <span className="status-prefix">KONFIRMASI</span>
+            <span>
+              Citra baru dari Photo Cleaner ({pendingHandoff.image.name}, {pendingHandoff.image.width} × {pendingHandoff.image.height} px) siap dianalisis. Mengganti citra akan menghapus sesi dan referensi yang sedang terbuka di Lab.
+            </span>
+          </div>
+          <div className="handoff-banner-actions">
+            <button
+              type="button"
+              className="btn btn-compact btn-primary"
+              onClick={() => applyHandoff(pendingHandoff)}
+            >
+              Ganti citra di Lab
+            </button>
+            <button
+              type="button"
+              className="btn btn-compact"
+              onClick={() => setPendingHandoff(null)}
+            >
+              Pertahankan citra saat ini
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {handoffProvenance ? (
+        <div className="status-banner status-banner-info handoff-banner" role="status">
+          <div>
+            <span className="status-prefix">PHOTO CLEANER</span>
+            <span>
+              {handoffProvenance.sourcePreset === 'anti-moire'
+                ? handoffProvenance.notchType === 'butterworth'
+                  ? `Citra mentah (tanpa filter) diterima dari Photo Cleaner. Mode sebelumnya menggunakan Butterworth (orde ${handoffProvenance.butterworthOrder ?? 2}, Float32 padded FFT), sedangkan Restoration Lab menggunakan Gaussian notch-reject (Float64 unpadded FFT). Koordinat puncak dijadikan titik awal analisis Gaussian, bukan reproduksi identik.`
+                  : centers.length > 0
+                    ? `Citra mentah (tanpa filter) dan ${centers.length} puncak frekuensi dari Photo Cleaner (Gaussian Float32 padded FFT) siap dianalisis pada domain Float64 unpadded FFT.`
+                    : 'Citra mentah (tanpa filter) diterima dari Photo Cleaner. Belum ada puncak periodik yang ditransfer; klik spektrum atau aktifkan Deteksi otomatis.'
+                : `Citra mentah (tanpa filter) diterima dari mode ${handoffProvenance.sourcePreset} Photo Cleaner. Karena mode tersebut bersifat spasial/non-periodik, tidak ada titik notch yang ditransfer.`}
+            </span>
+          </div>
+          <div className="handoff-banner-actions">
+            {onOpenCleaner ? (
+              <button type="button" className="btn btn-compact" onClick={onOpenCleaner}>
+                Kembali ke Photo Cleaner
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="btn btn-compact"
+              onClick={() => setHandoffProvenance(null)}
+            >
+              Tutup
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {!corrupted ? (
         <LabIntroShowcase

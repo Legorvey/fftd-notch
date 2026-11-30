@@ -4,6 +4,7 @@ import { MOTION_DURATION, MOTION_EASE } from '../motion/tokens';
 
 interface GuideTabProps {
   onTrySample?: () => void;
+  onOpenCleaner?: () => void;
   scrollContainerRef?: RefObject<HTMLElement | null>;
   reducedMotion?: boolean;
 }
@@ -62,6 +63,7 @@ const GUIDE_STEPS: ReadonlyArray<GuideStep> = [
 
 export function GuideTab({
   onTrySample,
+  onOpenCleaner,
   scrollContainerRef,
   reducedMotion = false,
 }: GuideTabProps) {
@@ -225,6 +227,87 @@ I_restored = Re(IFFT2(ifftshift(F_shift * H)))`}
             dengan <code>dy</code> dan <code>dx</code> adalah jarak periodik pada domain frekuensi. Seluruh komputasi berjalan lokal dalam presisi <code>Float64</code> di Web Worker.
           </p>
         </article>
+      </div>
+
+      <div className="panel section-stack stack-md">
+        <div className="panel-header" style={{ marginBottom: 0 }}>
+          <div>
+            <h3 className="panel-title">Arsitektur Platform Terintegrasi &amp; Perbandingan Metode</h3>
+            <p className="panel-subtitle">
+              Satu platform dengan dua pengalaman: <strong>Restoration Lab</strong> untuk eksperimen ilmiah dan <strong>Photo Cleaner</strong> untuk pembersihan kamera/foto real-time.
+            </p>
+          </div>
+          {onOpenCleaner ? (
+            <button type="button" className="btn btn-compact" onClick={onOpenCleaner}>
+              Buka Photo Cleaner
+            </button>
+          ) : null}
+        </div>
+
+        <div className="guide-grid">
+          <article className="panel">
+            <h4 className="panel-title">Gangguan Periodik vs Acak &amp; Impuls</h4>
+            <ul className="guide-list">
+              <li>
+                <strong>Periodik (Moiré / Garis Sinusoid):</strong> Muncul sebagai puncak terlokalisasi di spektrum FFT 2D; ditangani dengan <em>Notch Filter</em> di domain frekuensi.
+              </li>
+              <li>
+                <strong>Acak / Low-Light (Gaussian Grain):</strong> Energi menyebar merata di spektrum; ditangani di domain spasial dengan <em>Adaptive Wiener Filter</em> (Photo Cleaner) atau dibandingkan terhadap <em>Gaussian Blur</em> (Lab).
+              </li>
+              <li>
+                <strong>Impuls (Salt-and-Pepper / Hot Pixels):</strong> Piksel ekstrem terisolasi; ditangani dengan <em>Median Filter 3×3</em> pada kanal luminansi dan krominansi (YCbCr).
+              </li>
+            </ul>
+          </article>
+
+          <article className="panel">
+            <h4 className="panel-title">Gaussian Notch vs Butterworth Notch</h4>
+            <ul className="guide-list">
+              <li>
+                <strong>Gaussian Notch (Lab &amp; Live):</strong> Atenuasi halus tanpa batas tajam sehingga bebas artefak <em>ringing</em> dan mempertahankan stabilitas rekonstruksi.
+              </li>
+              <li>
+                <strong>Butterworth Notch (Photo Cleaner, orde 1/2/4):</strong> Memiliki transisi stopband lebih curam pada orde tinggi (<code>n=4</code>), efektif menekan garis kuat, tetapi berisiko menimbulkan <em>ringing</em> di sekitar tepi kontras tinggi.
+              </li>
+              <li>
+                <strong>Handoff ke Lab:</strong> Jika foto dari Photo Cleaner dikirim lewat <em>Analyze in Restoration Lab</em>, puncak frekuensi yang terdeteksi menjadi titik awal analisis Gaussian di Lab.
+              </li>
+            </ul>
+          </article>
+
+          <article className="panel">
+            <h4 className="panel-title">Pipeline Statis Float64 vs Real-time Float32</h4>
+            <ul className="guide-list">
+              <li>
+                <strong>Restoration Lab (Float64):</strong> FFT unpadded (Cooley-Tukey radix-2 &amp; Bluestein sembarang ukuran) pada grayscale presisi ganda dengan paritas numerik terhadap referensi Python.
+              </li>
+              <li>
+                <strong>Photo Cleaner (Float32):</strong> Pemrosesan warna YCbCr dengan <em>reflect padding</em> pangkat dua, jendela Hann, pelacakan puncak EMA + histeresis, dan proteksi <em>backpressure</em> di Web Worker terpisah.
+              </li>
+              <li>
+                <strong>Penggunaan PSNR &amp; SSIM yang Valid:</strong> Metrik PSNR/SSIM hanya sah bila tersedia citra referensi bersih berukuran identik; jangan gunakan pada foto nyata tanpa referensi.
+              </li>
+            </ul>
+          </article>
+
+          <article className="panel">
+            <h4 className="panel-title">Batasan Deteksi, Kamera Web &amp; PWA Offline</h4>
+            <ul className="guide-list">
+              <li>
+                <strong>Deteksi Otomatis:</strong> Pola struktur alami berulang (mis. kisi bangunan/kain) dapat memicu deteksi puncak; selalu verifikasi spektrum atau gunakan fitur <em>Lock Pattern</em>.
+              </li>
+              <li>
+                <strong>Kamera &amp; Privasi:</strong> Seluruh pemrosesan 100% lokal di browser tanpa server. Akses kamera memerlukan koneksi aman (HTTPS atau <code>localhost</code>).
+              </li>
+              <li>
+                <strong>PWA &amp; Offline:</strong> Setelah kunjungan awal online berhasil meng-cache aset, app shell, worker, dan sampel bawaan dapat dibuka offline. Pada iOS Safari, instalasi dilakukan manual via menu <em>Share → Add to Home Screen</em>.
+              </li>
+              <li>
+                <strong>Atribusi Proyek:</strong> Dikembangkan oleh <strong>PSD Kelompok H, Universitas Padjadjaran</strong> — kontributor repositori terverifikasi: <code>Legorvey</code> &amp; <code>Caradhina</code>.
+              </li>
+            </ul>
+          </article>
+        </div>
       </div>
     </section>
   );

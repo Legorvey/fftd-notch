@@ -32,13 +32,18 @@ interface CameraResult {
 
 type CameraLifecycleState = 'idle' | 'requesting' | 'ready' | 'denied' | 'unavailable';
 
-interface CameraTabProps {
+interface CameraSimulationTabProps {
   isActive?: boolean;
+  onOpenCleaner?: () => void;
 }
 
-export function CameraSimulationTab({ isActive = true }: CameraTabProps) {
-  const [mode, setMode] = useState<'real' | 'simulation'>('real');
+export function CameraSimulationTab({ isActive = true, onOpenCleaner }: CameraSimulationTabProps) {
+  const [mode, setMode] = useState<'real' | 'simulation'>('simulation');
+  const [simU, setSimU] = useState(24);
+  const [simV, setSimV] = useState(30);
+  const [simAmplitude, setSimAmplitude] = useState(0.06);
   const [notchSigma, setNotchSigma] = useState(1.2);
+  const [blurSigma, setBlurSigma] = useState(1.2);
   const [captured, setCaptured] = useState<LoadedImageResult | null>(null);
   const [result, setResult] = useState<CameraResult | null>(null);
 
@@ -52,7 +57,11 @@ export function CameraSimulationTab({ isActive = true }: CameraTabProps) {
   const isActiveRef = useRef(isActive);
   const permissionSeqRef = useRef(0);
   const seqRef = useRef(0);
+  const simUId = useId();
+  const simVId = useId();
+  const simAmpId = useId();
   const sigmaId = useId();
+  const blurSigmaId = useId();
   const fallbackUploadId = useId();
 
   isActiveRef.current = isActive;
@@ -92,6 +101,13 @@ export function CameraSimulationTab({ isActive = true }: CameraTabProps) {
 
   const startCamera = async () => {
     setCameraError(null);
+    if (typeof window !== 'undefined' && window.isSecureContext === false) {
+      setCameraState('unavailable');
+      setCameraError(
+        'Akses kamera web memerlukan koneksi aman (HTTPS atau localhost). Gunakan unggah foto referensi di sebelah kiri.',
+      );
+      return;
+    }
     if (!navigator.mediaDevices?.getUserMedia) {
       setCameraState('unavailable');
       setCameraError(
@@ -194,6 +210,10 @@ export function CameraSimulationTab({ isActive = true }: CameraTabProps) {
           clean: captured.data,
           mode,
           notchSigma,
+          u: mode === 'simulation' ? simU : undefined,
+          v: mode === 'simulation' ? simV : undefined,
+          amplitude: mode === 'simulation' ? simAmplitude : undefined,
+          blurSigma: mode === 'simulation' ? blurSigma : undefined,
         });
         if (seq !== seqRef.current) return;
         setResult(res);
@@ -209,7 +229,7 @@ export function CameraSimulationTab({ isActive = true }: CameraTabProps) {
       seqRef.current++;
       window.clearTimeout(timer);
     };
-  }, [captured, mode, notchSigma]);
+  }, [captured, mode, notchSigma, simU, simV, simAmplitude, blurSigma]);
 
   const handleDownloadCameraZip = async () => {
     if (!captured || !result) return;
@@ -261,16 +281,16 @@ export function CameraSimulationTab({ isActive = true }: CameraTabProps) {
 
   return (
     <section
-      id="panel-camera"
+      id="panel-simulation"
       role="tabpanel"
-      aria-labelledby="tab-camera"
+      aria-labelledby="tab-simulation"
       className="section-stack"
     >
       <div className="workspace-hero">
         <div>
-          <h2 className="page-heading">Kamera web: deteksi foto asli dan simulasi periodik</h2>
+          <h2 className="page-heading">Simulasi kamera terkontrol: injeksi sinusoid &amp; evaluasi referensi</h2>
           <p className="page-lead">
-            Foto asli mencari puncak periodik yang memang ada pada tangkapan kamera (tidak selalu ditemukan puncak layak filter). Mode simulasi menambahkan dua sinusoid terkontrol untuk menguji restorasi serta PSNR/SSIM.
+            Ambil atau unggah foto bersih sebagai referensi, injeksikan gangguan sinusoid terkontrol, lalu ukur efektivitas Notch Filter dibanding Gaussian Blur menggunakan PSNR dan SSIM.
           </p>
         </div>
         <div className="telemetry-pill" aria-live="polite">
@@ -284,13 +304,24 @@ export function CameraSimulationTab({ isActive = true }: CameraTabProps) {
         </div>
       </div>
 
+      {onOpenCleaner ? (
+        <div className="status-banner status-banner-info handoff-banner" role="note">
+          <span>
+            Ingin membersihkan foto atau kamera real-time berwarna secara langsung tanpa simulasi?
+          </span>
+          <button type="button" className="btn btn-compact" onClick={onOpenCleaner}>
+            Buka Photo Cleaner
+          </button>
+        </div>
+      ) : null}
+
       <div className="workbench-split">
         <div className="panel section-stack stack-md">
           <div className="panel-header" style={{ marginBottom: 0 }}>
             <div>
-              <h3 className="panel-title">Pengaturan kamera</h3>
+              <h3 className="panel-title">Parameter simulasi &amp; kamera</h3>
               <p className="panel-subtitle">
-                Pilih mode pemrosesan still frame dan lebar notch sebelum atau sesudah mengambil foto.
+                Pilih mode simulasi terkontrol atau analisis foto asli (Float64) sebelum atau sesudah mengambil foto.
               </p>
             </div>
             {processing ? (
@@ -304,20 +335,92 @@ export function CameraSimulationTab({ isActive = true }: CameraTabProps) {
             <button
               type="button"
               className="btn btn-compact btn-toggle"
-              aria-pressed={mode === 'real'}
-              onClick={() => setMode('real')}
-            >
-              Foto asli (deteksi otomatis)
-            </button>
-            <button
-              type="button"
-              className="btn btn-compact btn-toggle"
               aria-pressed={mode === 'simulation'}
               onClick={() => setMode('simulation')}
             >
               Simulasi gangguan periodik
             </button>
+            <button
+              type="button"
+              className="btn btn-compact btn-toggle"
+              aria-pressed={mode === 'real'}
+              onClick={() => setMode('real')}
+            >
+              Analisis foto asli (Float64)
+            </button>
           </div>
+
+          {mode === 'simulation' ? (
+            <div className="control-grid-2">
+              <div className="field">
+                <label htmlFor={simUId} className="field-label">
+                  <span>Frekuensi horizontal (u)</span>
+                  <span className="mono-value">{simU}</span>
+                </label>
+                <input
+                  id={simUId}
+                  type="range"
+                  min={0}
+                  max={64}
+                  step={1}
+                  value={simU}
+                  onChange={(e) => setSimU(Number(e.target.value))}
+                  className="range-input"
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor={simVId} className="field-label">
+                  <span>Frekuensi vertikal (v)</span>
+                  <span className="mono-value">{simV}</span>
+                </label>
+                <input
+                  id={simVId}
+                  type="range"
+                  min={0}
+                  max={64}
+                  step={1}
+                  value={simV}
+                  onChange={(e) => setSimV(Number(e.target.value))}
+                  className="range-input"
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor={simAmpId} className="field-label">
+                  <span>Amplitudo sinusoid</span>
+                  <span className="mono-value">{simAmplitude.toFixed(2)}</span>
+                </label>
+                <input
+                  id={simAmpId}
+                  type="range"
+                  min={0.02}
+                  max={0.25}
+                  step={0.01}
+                  value={simAmplitude}
+                  onChange={(e) => setSimAmplitude(Number(e.target.value))}
+                  className="range-input"
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor={blurSigmaId} className="field-label">
+                  <span>Sigma Gaussian Blur</span>
+                  <span className="mono-value">{blurSigma.toFixed(1)}</span>
+                </label>
+                <input
+                  id={blurSigmaId}
+                  type="range"
+                  min={0.2}
+                  max={4.0}
+                  step={0.1}
+                  value={blurSigma}
+                  onChange={(e) => setBlurSigma(Number(e.target.value))}
+                  className="range-input"
+                />
+              </div>
+            </div>
+          ) : null}
 
           <div className="field">
             <label htmlFor={sigmaId} className="field-label">

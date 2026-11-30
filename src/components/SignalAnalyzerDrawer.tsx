@@ -277,20 +277,24 @@ function AnalyzerBody({
       {/* Live tabular-nums readout strip */}
       <div className="analyzer-metrics" role="status" aria-live="off">
         <div className="analyzer-metric">
-          <span className="analyzer-metric-label">Speed</span>
+          <span className="analyzer-metric-label">Measured FPS</span>
           <span className="analyzer-metric-val">
             {fps !== null ? `${fps.toFixed(0)} fps` : '--'}
           </span>
         </div>
         <div className="analyzer-metric">
-          <span className="analyzer-metric-label">Time</span>
+          <span className="analyzer-metric-label">FPS Cap</span>
+          <span className="analyzer-metric-val">{perfProfile.maxFps} fps</span>
+        </div>
+        <div className="analyzer-metric">
+          <span className="analyzer-metric-label">Worker Time</span>
           <span className="analyzer-metric-val">
             {workerMs !== null ? `${workerMs.toFixed(1)} ms` : '--'}
           </span>
         </div>
         {isFrequencyMode ? (
           <div className="analyzer-metric">
-            <span className="analyzer-metric-label">Pattern Pos</span>
+            <span className="analyzer-metric-label">Peak Offset</span>
             <span className="analyzer-metric-val">{coordText}</span>
           </div>
         ) : null}
@@ -309,7 +313,7 @@ function AnalyzerBody({
             checked={includeSpatialSpectrum}
             onChange={(e) => onToggleSpatialSpectrum(e.target.checked)}
           />
-          <span>Show pattern map (uses more battery)</span>
+          <span>Show 2D FFT spectrum (uses more battery)</span>
         </label>
       ) : null}
 
@@ -318,7 +322,7 @@ function AnalyzerBody({
         <div className="analyzer-plots">
           <div className="analyzer-plot-card">
             <div className="analyzer-plot-head">
-              <span>Pattern Map</span>
+              <span>2D FFT Spectrum</span>
               <span className="mono-value">
                 {diagnostics ? `${diagnostics.fftW}x${diagnostics.fftH}` : '--'}
               </span>
@@ -331,7 +335,7 @@ function AnalyzerBody({
                   height={diagnostics.fftH}
                   className="display-canvas"
                   role="img"
-                  aria-label="Live pattern frequency map"
+                  aria-label="Live 2D FFT spectrum"
                 />
               ) : (
                 <div className="analyzer-plot-empty">Waiting for photo</div>
@@ -341,7 +345,7 @@ function AnalyzerBody({
 
           <div className="analyzer-plot-card">
             <div className="analyzer-plot-head">
-              <span>Energy Graph</span>
+              <span>Radial Energy</span>
               <span className="analyzer-plot-legend">
                 <span className="legend-before">Before</span>
                 <span className="legend-after">After</span>
@@ -353,7 +357,7 @@ function AnalyzerBody({
               height={128}
               className="analyzer-radial-canvas"
               role="img"
-              aria-label="Pattern energy graph before and after cleanup"
+              aria-label="Radial spectral energy before and after filtering"
             />
           </div>
         </div>
@@ -363,8 +367,8 @@ function AnalyzerBody({
       {isFrequencyMode ? (
         <div className="analyzer-section">
           <div className="analyzer-row">
-            <span className="analyzer-label">Filter Type</span>
-            <div className="btn-segmented" role="group" aria-label="Line filter type">
+            <span className="analyzer-label">Notch Filter</span>
+            <div className="btn-segmented" role="group" aria-label="Notch filter type">
               <button
                 type="button"
                 className="btn btn-compact btn-toggle"
@@ -386,7 +390,7 @@ function AnalyzerBody({
 
           {config.notchType === 'butterworth' ? (
             <div className="analyzer-row">
-              <span className="analyzer-label">Sharpness (n)</span>
+              <span className="analyzer-label">Butterworth Order (n)</span>
               <div className="btn-segmented" role="group" aria-label="Butterworth sharpness order">
                 {([1, 2, 4] as const).map((ord) => (
                   <button
@@ -405,7 +409,7 @@ function AnalyzerBody({
 
           <div className="field">
             <label htmlFor={sigmaId} className="field-label">
-              <span>Cleanup width</span>
+              <span>Notch Width (σ)</span>
               <span className="mono-value">{config.notchSigma.toFixed(1)}</span>
             </label>
             <input
@@ -422,7 +426,7 @@ function AnalyzerBody({
 
           <div className="field">
             <label htmlFor={zId} className="field-label">
-              <span>Detection limit</span>
+              <span>Peak Threshold (Z-score)</span>
               <span className="mono-value">{config.zThresh.toFixed(1)}</span>
             </label>
             <input
@@ -458,7 +462,7 @@ function AnalyzerBody({
         <div className="analyzer-section">
           <div className="field">
             <label htmlFor={wienerId} className="field-label">
-              <span>Noise cleanup</span>
+              <span>Adaptive Wiener Gain</span>
               <span className="mono-value">{config.wienerGain.toFixed(1)}x</span>
             </label>
             <input
@@ -475,7 +479,7 @@ function AnalyzerBody({
 
           <div className="field">
             <label htmlFor={toneId} className="field-label">
-              <span>Brightness &amp; clarity</span>
+              <span>Tone Lift</span>
               <span className="mono-value">{Math.round(config.toneBoost * 100)}%</span>
             </label>
             <input
@@ -491,14 +495,14 @@ function AnalyzerBody({
           </div>
 
           <p className="analyzer-note">
-            Cleans grain and color blotches. Set Brightness &amp; clarity to 0% to clean noise only.
+            Reduces luminance/chroma grain with local Wiener filtering. Set Tone Lift to 0% for denoising only.
           </p>
         </div>
       ) : null}
 
       {config.preset === 'impulse' ? (
         <p className="analyzer-note">
-          Removes bright and dark speckles from brightness and color.
+          Applies a 3x3 Median filter across Y, Cb, and Cr to suppress isolated bright and dark speckles.
         </p>
       ) : null}
 
@@ -555,7 +559,7 @@ function AnalyzerBody({
         disabled={!canFreeze}
         onClick={onFreezeToLab}
       >
-        Open in Photo Lab
+        Analyze in Restoration Lab
       </button>
     </div>
   );
